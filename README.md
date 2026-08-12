@@ -1,3 +1,14 @@
+# secdini
+
+Two self-contained iOS apps:
+
+- **SentryLens** — turn a spare iPhone into an on-device AI security camera.
+  Described below.
+- **[NightSign](NightSign/README.md)** — a full-screen flashing message board,
+  for saying something across a room too loud and too dark to talk in.
+
+---
+
 # SentryLens
 
 Turn a spare iPhone into an AI security camera. It watches a space you control,
