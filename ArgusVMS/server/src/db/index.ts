@@ -1,0 +1,65 @@
+import { DatabaseSync } from 'node:sqlite';
+import { config, ensureDirs } from '../config.js';
+import { logger } from '../util/log.js';
+import { SCHEMA_SQL } from './schema.js';
+
+const log = logger('db');
+
+ensureDirs();
+
+export const db = new DatabaseSync(config.dbFile);
+
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA synchronous = NORMAL');
+db.exec('PRAGMA foreign_keys = ON');
+db.exec('PRAGMA busy_timeout = 5000');
+db.exec(SCHEMA_SQL);
+
+log.info(`catalogue ready at ${config.dbFile}`);
+
+type Param = string | number | bigint | null | Uint8Array;
+
+/** node:sqlite hands back null-prototype rows; copy them into plain objects. */
+function plain<T>(row: unknown): T {
+  return { ...(row as object) } as T;
+}
+
+export function all<T>(sql: string, ...params: Param[]): T[] {
+  return db.prepare(sql).all(...params).map((row) => plain<T>(row));
+}
+
+export function get<T>(sql: string, ...params: Param[]): T | undefined {
+  const row = db.prepare(sql).get(...params);
+  return row === undefined ? undefined : plain<T>(row);
+}
+
+export function run(sql: string, ...params: Param[]): { changes: number; lastInsertRowid: number } {
+  const result = db.prepare(sql).run(...params);
+  return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
+}
+
+export function transaction<T>(work: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export const bool = (value: unknown): number => (value ? 1 : 0);
+
+export function readSetting(key: string, fallback: string): string {
+  return get<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)?.value ?? fallback;
+}
+
+export function writeSetting(key: string, value: string): void {
+  run(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    key,
+    value,
+  );
+}
