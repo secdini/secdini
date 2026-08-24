@@ -6,12 +6,14 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
 import { config, ensureDirs } from './config.js';
+import { startAnalytics, stopAnalytics } from './analytics/dispatcher.js';
 import { authenticate } from './auth/middleware.js';
 import { bootstrap, seedDemo } from './db/seed.js';
 import { startRuleEngine } from './events/rules.js';
 import { reconcileExportsOnBoot } from './media/exporter.js';
 import { streamManager } from './media/manager.js';
 import { startRecorder, stopRecorder } from './media/recorder.js';
+import { analyticsRouter } from './routes/analytics.js';
 import { authRouter } from './routes/auth.js';
 import { cameraRouter, tagRouter } from './routes/cameras.js';
 import { eventRouter } from './routes/events.js';
@@ -58,6 +60,7 @@ app.use('/api/users', userRouter);
 app.use('/api/roles', roleRouter);
 app.use('/api/layouts', layoutRouter);
 app.use('/api/system', systemRouter);
+app.use('/api/analytics', analyticsRouter);
 
 // The built client, when there is one: a single origin in production.
 const webDist = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../web/dist');
@@ -91,6 +94,7 @@ server.listen(config.port, config.host, () => {
   streamManager.start();
   startRecorder();
   startRuleEngine();
+  void startAnalytics();
 });
 
 let shuttingDown = false;
@@ -99,6 +103,7 @@ function shutdown(signal: string): void {
   shuttingDown = true;
   log.info(`${signal} received, shutting down`);
   stopRecorder();
+  stopAnalytics();
   streamManager.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();

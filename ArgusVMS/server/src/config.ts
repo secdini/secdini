@@ -53,6 +53,15 @@ export const config = {
   motionFps: envInt('ARGUS_MOTION_FPS', 4),
   snapshotIntervalSeconds: envInt('ARGUS_SNAPSHOT_INTERVAL', 10),
 
+  /** Colour frames per second handed to the recognition engines. */
+  analyticsFps: Number(process.env.ARGUS_ANALYTICS_FPS ?? 2),
+  /** Frames are capped to this width before recognition runs. */
+  analyticsWidth: envInt('ARGUS_ANALYTICS_WIDTH', 960),
+  /** Where face detection and embedding weights are kept. */
+  modelDir: process.env.ARGUS_MODEL_DIR ?? path.join(dataDir, 'models'),
+  /** Only run recognition while the motion detector says something is happening. */
+  analyticsMotionGated: process.env.ARGUS_ANALYTICS_ALWAYS !== '1',
+
   tokenTtlSeconds: envInt('ARGUS_TOKEN_TTL', 12 * 3600),
   jwtSecret: resolveSecret(),
 

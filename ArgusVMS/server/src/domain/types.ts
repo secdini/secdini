@@ -2,6 +2,12 @@ export type CameraSourceKind = 'rtsp' | 'rtmp' | 'http' | 'file' | 'simulated';
 export type RecordingMode = 'continuous' | 'motion' | 'off';
 export type CameraState = 'streaming' | 'connecting' | 'offline' | 'disabled' | 'error';
 export type PtzKind = 'none' | 'onvif' | 'simulated';
+
+/** Per-camera recognition settings, mirrored to the client. */
+export interface CameraAnalyticsConfig {
+  plate?: { enabled: boolean; minConfidence?: number; grammar?: string };
+  face?: { enabled: boolean; purpose?: string; minConfidence?: number; storeAllDetections?: boolean };
+}
 export type EventSeverity = 'info' | 'warning' | 'alarm' | 'critical';
 
 export interface Camera {
@@ -25,6 +31,7 @@ export interface Camera {
   state: CameraState;
   stateChangedAt: number | null;
   lastError: string;
+  analytics: CameraAnalyticsConfig;
   tags: string[];
   createdAt: number;
   updatedAt: number;
@@ -51,6 +58,7 @@ export interface CameraRow {
   state: string;
   state_changed_at: number | null;
   last_error: string;
+  analytics: string;
   created_at: number;
   updated_at: number;
 }

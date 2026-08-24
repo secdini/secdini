@@ -1,0 +1,372 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config.js';
+import { run } from '../db/index.js';
+import {
+  attachEvent, insertObject, matchFace, matchPlate, purgeExpiredObjects, recordHit,
+} from '../domain/analytics.js';
+import { createEvent } from '../domain/events.js';
+import { recordAudit } from '../domain/users.js';
+import { bus } from '../events/bus.js';
+import { streamManager } from '../media/manager.js';
+import { logger } from '../util/log.js';
+import { MINUTE } from '../util/time.js';
+import { FaceEngine } from './face/engine.js';
+import { PlateEngine } from './plate/engine.js';
+import { readPolicy } from './policy.js';
+import { addVote, associate, tally, type Track } from './tracks.js';
+import type { AnalyticsEngine, CameraAnalytics, DetectedObject } from './types.js';
+
+const log = logger('analytics');
+
+const TICK_MS = 400;
+/** A track with nothing new for this long is finished and gets written out. */
+const TRACK_IDLE_MS = 3500;
+/** Reads below this agreement across a track are not reported as a plate. */
+const MIN_AGREEMENT = 0.55;
+
+const plateEngine = new PlateEngine();
+const faceEngine = new FaceEngine();
+
+let timer: NodeJS.Timeout | null = null;
+let purgeTimer: NodeJS.Timeout | null = null;
+let busy = false;
+const tracks = new Map<string, Track[]>();
+let cursor = 0;
+
+/** Which engines are usable. Re-checked while an engine is unavailable. */
+const readiness = new Map<string, { ok: boolean; detail: string }>();
+const lastReadinessCheck = new Map<string, number>();
+const READINESS_RECHECK_MS = 60_000;
+
+/**
+ * An engine that was not ready at boot may become ready later — models get
+ * fetched, the biometric switch gets turned on — so an unavailable engine is
+ * re-checked rather than written off until the next restart.
+ */
+async function isReady(engine: AnalyticsEngine): Promise<boolean> {
+  const known = readiness.get(engine.id);
+  if (known?.ok) return true;
+  const checked = lastReadinessCheck.get(engine.id) ?? 0;
+  if (Date.now() - checked < READINESS_RECHECK_MS) return false;
+
+  lastReadinessCheck.set(engine.id, Date.now());
+  const state = await engine.ready();
+  readiness.set(engine.id, state);
+  if (state.ok && !known?.ok) log.info(`${engine.label} became available — ${state.detail}`);
+  return state.ok;
+}
+
+export async function startAnalytics(): Promise<void> {
+  for (const engine of [plateEngine, faceEngine] as AnalyticsEngine[]) {
+    const state = await engine.ready();
+    readiness.set(engine.id, state);
+    lastReadinessCheck.set(engine.id, Date.now());
+    log.info(`${engine.label}: ${state.ok ? 'ready' : 'unavailable'} — ${state.detail}`);
+  }
+
+  timer = setInterval(() => { void tick(); }, TICK_MS);
+  purgeTimer = setInterval(() => {
+    const purged = purgeExpiredObjects();
+    if (purged.objects > 0 || purged.entries > 0) {
+      log.info(`retention purged ${purged.objects} detection(s) and ${purged.entries} expired watchlist entr(ies)`);
+    }
+  }, 10 * MINUTE);
+
+  // Expiry is a promise to the people in frame, so it is also enforced at boot
+  // rather than only on the timer.
+  purgeExpiredObjects();
+  log.info('analytics dispatcher started');
+}
+
+export function stopAnalytics(): void {
+  if (timer) clearInterval(timer);
+  if (purgeTimer) clearInterval(purgeTimer);
+  timer = null;
+  purgeTimer = null;
+  tracks.clear();
+}
+
+export function engineStatus(): Array<{ id: string; label: string; ok: boolean; detail: string }> {
+  return [plateEngine, faceEngine].map((engine) => ({
+    id: engine.id,
+    label: engine.label,
+    ok: readiness.get(engine.id)?.ok ?? false,
+    detail: readiness.get(engine.id)?.detail ?? 'not checked',
+  }));
+}
+
+/**
+ * One frame at a time, round-robin across cameras.
+ *
+ * Recognition is the most expensive thing the server does, so it runs on a
+ * single worker and takes whichever camera is next in line. A camera that is
+ * busy with motion cannot crowd out the others, and when the queue cannot keep
+ * up the frames are simply not collected — never queued.
+ */
+async function tick(): Promise<void> {
+  if (busy) return;
+  const sources = streamManager.analyticsSources();
+  if (sources.length === 0) return;
+
+  busy = true;
+  try {
+    for (let attempt = 0; attempt < sources.length; attempt += 1) {
+      cursor = (cursor + 1) % sources.length;
+      const source = sources[cursor]!;
+
+      // Recognition follows motion: an empty scene does not need looking at.
+      if (config.analyticsMotionGated && !source.motionActive) continue;
+
+      const frame = source.take();
+      if (!frame) continue;
+
+      await analyseFrame(source.cameraId, source.config, frame.jpeg, frame.at);
+      break;
+    }
+    closeIdleTracks();
+  } catch (error) {
+    log.warn('analysis tick failed', error);
+  } finally {
+    busy = false;
+  }
+}
+
+async function analyseFrame(
+  cameraId: string,
+  cameraConfig: CameraAnalytics,
+  jpeg: Buffer,
+  at: number,
+): Promise<void> {
+  const policy = readPolicy();
+  const detections: DetectedObject[] = [];
+
+  if (cameraConfig.plate?.enabled && await isReady(plateEngine)) {
+    detections.push(...await plateEngine.analyse({ cameraId, at, jpeg }, {
+      grammarId: cameraConfig.plate.grammar,
+      minConfidence: cameraConfig.plate.minConfidence,
+    }));
+  }
+
+  // Biometric processing needs both the system switch and the camera to be on.
+  if (cameraConfig.face?.enabled && policy.faceEnabled && await isReady(faceEngine)) {
+    detections.push(...await faceEngine.analyse({ cameraId, at, jpeg }, {
+      minConfidence: cameraConfig.face.minConfidence,
+    }));
+  }
+
+  if (detections.length === 0) return;
+
+  const open = tracks.get(cameraId) ?? [];
+  for (const detection of detections) {
+    const existing = associate(open, detection, at, TRACK_IDLE_MS);
+    if (existing) {
+      existing.lastSeenAt = at;
+      existing.frames += 1;
+      existing.bbox = detection.bbox;
+      existing.bestConfidence = Math.max(existing.bestConfidence, detection.confidence);
+      if (detection.text) addVote(existing, detection.text, detection.confidence);
+      if (detection.embedding && detection.confidence > existing.embeddingQuality) {
+        existing.embedding = detection.embedding;
+        existing.embeddingQuality = detection.confidence;
+      }
+      if (detection.thumbnail && detection.confidence >= existing.bestConfidence) {
+        writeThumb(existing.objectId, detection.thumbnail);
+      }
+      continue;
+    }
+
+    const track: Track = {
+      id: `${cameraId}:${at}:${Math.random().toString(36).slice(2, 8)}`,
+      cameraId,
+      class: detection.class,
+      objectId: `pending_${Math.random().toString(36).slice(2, 10)}`,
+      startedAt: at,
+      lastSeenAt: at,
+      frames: 1,
+      bbox: detection.bbox,
+      bestConfidence: detection.confidence,
+      votes: [],
+      embedding: detection.embedding ?? null,
+      embeddingQuality: detection.embedding ? detection.confidence : 0,
+      matched: false,
+    };
+    if (detection.text) addVote(track, detection.text, detection.confidence);
+    if (detection.thumbnail) writeThumb(track.objectId, detection.thumbnail);
+    open.push(track);
+  }
+  tracks.set(cameraId, open);
+}
+
+function closeIdleTracks(): void {
+  const now = Date.now();
+  for (const [cameraId, open] of tracks) {
+    const still: Track[] = [];
+    for (const track of open) {
+      if (now - track.lastSeenAt < TRACK_IDLE_MS) {
+        still.push(track);
+        continue;
+      }
+      try {
+        finaliseTrack(track);
+      } catch (error) {
+        log.warn(`finalising a ${track.class} track failed`, error);
+      }
+    }
+    if (still.length > 0) tracks.set(cameraId, still);
+    else tracks.delete(cameraId);
+  }
+}
+
+/**
+ * Turn a closed track into at most one stored detection.
+ *
+ * Everything up to this point is provisional. The vote decides the plate, the
+ * watchlist decides whether anybody is told, and the storage policy decides
+ * whether a record is kept at all — which for faces means that, by default,
+ * somebody who is not on a list leaves no trace behind.
+ */
+function finaliseTrack(track: Track): void {
+  const policy = readPolicy();
+
+  if (track.class === 'plate') {
+    const voted = tally(track);
+    if (voted.text.length < 4 || voted.agreement < MIN_AGREEMENT) {
+      dropThumb(track.objectId);
+      return;
+    }
+
+    const matches = matchPlate(voted.text);
+    const record = insertObject({
+      cameraId: track.cameraId,
+      trackId: track.id,
+      class: 'plate',
+      at: track.startedAt,
+      endedAt: track.lastSeenAt,
+      frames: track.frames,
+      confidence: track.bestConfidence,
+      text: voted.text,
+      rawText: voted.text,
+      bbox: track.bbox,
+      attributes: {
+        agreement: Number(voted.agreement.toFixed(3)),
+        frames: track.frames,
+      },
+      retentionDays: policy.plateRetentionDays,
+    });
+    adoptThumb(track.objectId, record.id);
+    bus.emit('object.detected', {
+      cameraId: track.cameraId, objectId: record.id, class: 'plate', text: record.text, at: record.at,
+    });
+
+    for (const match of matches) {
+      raiseHit(record.id, track.cameraId, match, record.at, `Plate ${voted.text}`);
+    }
+    return;
+  }
+
+  // Faces.
+  const matches = track.embedding ? matchFace(track.embedding) : [];
+  const cameraStoresAll = policy.faceEnabled
+    && streamManager.analyticsSources()
+      .find((source) => source.cameraId === track.cameraId)?.config.face?.storeAllDetections === true;
+
+  if (matches.length === 0 && !cameraStoresAll) {
+    // Nobody on a list, and this camera is not keeping a record of passers-by.
+    dropThumb(track.objectId);
+    return;
+  }
+
+  const record = insertObject({
+    cameraId: track.cameraId,
+    trackId: track.id,
+    class: 'face',
+    at: track.startedAt,
+    endedAt: track.lastSeenAt,
+    frames: track.frames,
+    confidence: track.bestConfidence,
+    bbox: track.bbox,
+    attributes: { frames: track.frames },
+    retentionDays: policy.faceRetentionDays,
+    embedding: track.embedding,
+  });
+  adoptThumb(track.objectId, record.id);
+  bus.emit('object.detected', {
+    cameraId: track.cameraId, objectId: record.id, class: 'face', text: '', at: record.at,
+  });
+
+  for (const match of matches.slice(0, 1)) {
+    raiseHit(record.id, track.cameraId, match, record.at, 'Possible face match');
+  }
+}
+
+function raiseHit(
+  objectId: string,
+  cameraId: string,
+  match: { entryId: string; watchlistId: string; label: string; score: number; severity: string },
+  at: number,
+  prefix: string,
+): void {
+  const isFace = prefix.startsWith('Possible');
+  const event = createEvent({
+    cameraId,
+    type: isFace ? 'analytic.face.match' : 'analytic.plate.match',
+    severity: match.severity as 'info' | 'warning' | 'alarm' | 'critical',
+    startedAt: at,
+    endedAt: at,
+    // The wording is deliberate: a match is a candidate for a person to check,
+    // never the system asserting who somebody is.
+    message: isFace
+      ? `Possible match for "${match.label}" — needs review`
+      : `${prefix} matched watchlist entry "${match.label}"`,
+    meta: { objectId, entryId: match.entryId, score: Number(match.score.toFixed(3)), reviewed: false },
+  });
+
+  const hit = recordHit({
+    watchlistId: match.watchlistId,
+    entryId: match.entryId,
+    objectId,
+    cameraId,
+    at,
+    score: match.score,
+    eventId: event.id,
+  });
+  attachEvent(objectId, event.id);
+
+  bus.emit('event.new', event);
+  bus.emit('watchlist.hit', hit);
+  recordAudit({
+    username: 'system',
+    action: isFace ? 'analytics.face.candidate' : 'analytics.plate.match',
+    target: hit.id,
+    detail: `${match.label} on ${cameraId} (score ${match.score.toFixed(2)})`,
+  });
+  log.info(`${isFace ? 'face candidate' : 'plate match'}: ${match.label} (${match.score.toFixed(2)})`);
+}
+
+/* --------------------------- thumbnail handling --------------------------- */
+
+const thumbPath = (id: string): string => path.join(config.thumbDir, `${id}.jpg`);
+
+function writeThumb(id: string, jpeg: Buffer): void {
+  try {
+    fs.writeFileSync(thumbPath(id), jpeg);
+  } catch (error) {
+    log.debug('thumbnail write failed', error);
+  }
+}
+
+/** Rename the provisional crop onto the object id once the row exists. */
+function adoptThumb(pendingId: string, objectId: string): void {
+  try {
+    if (!fs.existsSync(thumbPath(pendingId))) return;
+    fs.renameSync(thumbPath(pendingId), thumbPath(objectId));
+    run('UPDATE objects SET thumb = ? WHERE id = ?', `thumbs/${objectId}.jpg`, objectId);
+  } catch (error) {
+    log.debug('thumbnail adopt failed', error);
+  }
+}
+
+function dropThumb(id: string): void {
+  fs.rmSync(thumbPath(id), { force: true });
+}

@@ -7,7 +7,9 @@ import { closeEvent, createEvent } from '../domain/events.js';
 import type { CameraRow, CameraState } from '../domain/types.js';
 import { bus } from '../events/bus.js';
 import { logger } from '../util/log.js';
+import { parseCameraAnalytics } from '../analytics/types.js';
 import { buildStreamArgs, spawnFfmpeg, streamPaths, type StreamPaths } from './ffmpeg.js';
+import { FrameTap } from './frames.js';
 import { MotionDetector } from './motion.js';
 
 const log = logger('stream');
@@ -19,13 +21,14 @@ const MOTION_LEVEL_THROTTLE_MS = 500;
 /** Fields that require the ffmpeg process to be restarted when they change. */
 const RESTART_KEYS: Array<keyof CameraRow> = [
   'source_kind', 'source_url', 'username', 'password', 'transport',
-  'enabled', 'recording_mode', 'transcode', 'name',
+  'enabled', 'recording_mode', 'transcode', 'name', 'analytics',
 ];
 
 export class CameraStream {
   private child: ReturnType<typeof spawnFfmpeg> | null = null;
   private readonly paths: StreamPaths;
   private readonly detector: MotionDetector;
+  private readonly frameTap: FrameTap;
   private backoff = 1000;
   private restartTimer: NodeJS.Timeout | null = null;
   private watchdog: NodeJS.Timeout | null = null;
@@ -41,6 +44,22 @@ export class CameraStream {
   constructor(private camera: CameraRow) {
     this.paths = streamPaths(camera.id);
     this.detector = new MotionDetector({ sensitivity: camera.motion_sensitivity });
+    this.frameTap = new FrameTap(camera.id);
+  }
+
+  /** Whether any recognition engine is switched on for this camera. */
+  get analyticsEnabled(): boolean {
+    const analytics = parseCameraAnalytics(this.camera.analytics ?? '{}');
+    return Boolean(analytics.plate?.enabled || analytics.face?.enabled);
+  }
+
+  get analyticsConfig() {
+    return parseCameraAnalytics(this.camera.analytics ?? '{}');
+  }
+
+  /** The newest analysed frame, consumed by the analytics dispatcher. */
+  takeFrame() {
+    return this.frameTap.take();
   }
 
   get cameraId(): string {
@@ -67,17 +86,25 @@ export class CameraStream {
     this.clearStaleLive();
 
     const record = this.camera.recording_mode !== 'off';
-    const args = buildStreamArgs(this.camera, this.paths, record);
+    const analytics = this.analyticsEnabled;
+    const args = buildStreamArgs(this.camera, this.paths, record, analytics);
     log.debug(`${this.camera.name}: ffmpeg ${args.join(' ')}`);
 
     this.setState('connecting');
-    const child = spawnFfmpeg(args);
+    const child = spawnFfmpeg(args, analytics);
     this.child = child;
     this.lastFrameAt = Date.now();
     this.detector.reset();
+    this.frameTap.reset();
 
-    child.stdout.on('data', (chunk: Buffer) => this.onFrames(chunk));
-    child.stderr.on('data', (chunk: Buffer) => this.onStderr(chunk.toString()));
+    child.stdout?.on('data', (chunk: Buffer) => this.onFrames(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => this.onStderr(chunk.toString()));
+    if (analytics) {
+      const tap = child.stdio[3];
+      if (tap && typeof tap !== 'number' && 'on' in tap) {
+        this.frameTap.attach(tap as NodeJS.ReadableStream as never);
+      }
+    }
     child.on('error', (error) => {
       log.error(`${this.camera.name}: failed to spawn ffmpeg`, error);
       this.onExit(-1);

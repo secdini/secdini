@@ -1,11 +1,13 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { readPolicy } from '../analytics/policy.js';
+import { hasPermission } from '../auth/permissions.js';
 import {
   assertCameraAccess, handle, requireAuth, requirePermission,
 } from '../auth/middleware.js';
 import {
   createCamera, createTag, deleteCamera, deleteTag, getCamera, getCameraRow,
-  listCameras, listTags, updateCamera,
+  listCameras, listTags, updateCamera, type CameraInput,
 } from '../domain/cameras.js';
 import { recordAudit } from '../domain/users.js';
 import { streamManager } from '../media/manager.js';
@@ -34,8 +36,41 @@ const cameraSchema = z.object({
   motionSensitivity: z.number().int().min(0).max(100).optional(),
   ptzKind: z.enum(['none', 'onvif', 'simulated']).optional(),
   ptzUrl: z.string().max(500).optional(),
+  analytics: z.object({
+    plate: z.object({
+      enabled: z.boolean(),
+      minConfidence: z.number().min(0).max(1).optional(),
+      grammar: z.string().max(40).optional(),
+    }).optional(),
+    face: z.object({
+      enabled: z.boolean(),
+      purpose: z.string().max(500).optional(),
+      minConfidence: z.number().min(0).max(1).optional(),
+      storeAllDetections: z.boolean().optional(),
+    }).optional(),
+  }).optional(),
   tags: z.array(z.string()).optional(),
 });
+
+/**
+ * Switching biometric identification on for a camera is not an ordinary camera
+ * edit: it needs the analytics grant, a stated purpose, and the system-wide
+ * switch already turned on by somebody who could see what it means.
+ */
+function guardAnalytics(req: Request, analytics: unknown): void {
+  const requested = analytics as CameraInput['analytics'];
+  if (!requested?.face?.enabled) return;
+
+  if (!hasPermission(req.auth?.permissions ?? [], 'analytics.manage')) {
+    throw forbidden('Turning face recognition on for a camera needs the analytics management permission.');
+  }
+  if ((requested.face.purpose ?? '').trim().length < 10) {
+    throw badRequest('State the purpose for running face recognition on this camera before enabling it.');
+  }
+  if (!readPolicy().faceEnabled) {
+    throw badRequest('Face recognition is switched off system-wide. Turn it on under Admin → Analytics first.');
+  }
+}
 
 cameraRouter.use(requireAuth);
 
@@ -58,6 +93,7 @@ cameraRouter.post('/', requirePermission('camera.manage'), handle(async (req, re
   if (parsed.data.sourceKind !== 'simulated' && !parsed.data.sourceUrl) {
     throw badRequest('A source URL is required for this source type.');
   }
+  guardAnalytics(req, parsed.data.analytics);
   const camera = createCamera(parsed.data);
   streamManager.syncOne(camera.id);
   recordAudit({
@@ -72,6 +108,7 @@ cameraRouter.patch('/:id', requirePermission('camera.manage'), handle(async (req
   const parsed = cameraSchema.partial().safeParse(req.body);
   if (!parsed.success) throw badRequest('Invalid camera', parsed.error.flatten());
   assertCameraAccess(req, req.params.id!);
+  guardAnalytics(req, parsed.data.analytics);
   const camera = updateCamera(req.params.id!, parsed.data);
   if (!camera) throw notFound('No such camera.');
   streamManager.syncOne(camera.id);

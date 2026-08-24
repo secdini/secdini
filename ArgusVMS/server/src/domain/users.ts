@@ -203,7 +203,18 @@ export function markLogin(id: string): void {
 
 export function ensureBuiltinRoles(): void {
   for (const role of BUILTIN_ROLES) {
-    if (getRoleByName(role.name)) continue;
+    const existing = getRoleByName(role.name);
+    if (existing) {
+      // Built-in roles are defined by the code, not the database, so a release
+      // that adds a permission grants it rather than leaving the role stale.
+      const current = JSON.stringify(existing.permissions);
+      const wanted = JSON.stringify(role.permissions);
+      if (current !== wanted) {
+        run('UPDATE roles SET permissions = ?, description = ? WHERE id = ?',
+          wanted, role.description, existing.id);
+      }
+      continue;
+    }
     run(
       'INSERT INTO roles (id, name, description, permissions, tag_scope, builtin, created_at) VALUES (?,?,?,?,?,1,?)',
       newId('role'),

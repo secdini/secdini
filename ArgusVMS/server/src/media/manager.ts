@@ -102,6 +102,23 @@ class StreamManager {
     return this.streams.get(cameraId)?.running ?? false;
   }
 
+  /**
+   * The cameras with a recognition engine switched on, together with the
+   * newest frame each has waiting. The dispatcher pulls rather than the
+   * streams pushing, so a busy analytics queue simply misses frames instead of
+   * building a backlog behind the video pipeline.
+   */
+  analyticsSources() {
+    return [...this.streams.values()]
+      .filter((stream) => stream.running && stream.analyticsEnabled)
+      .map((stream) => ({
+        cameraId: stream.cameraId,
+        config: stream.analyticsConfig,
+        motionActive: stream.motionLevelActive,
+        take: () => stream.takeFrame(),
+      }));
+  }
+
   snapshotPath(cameraId: string): string | null {
     const file = streamPaths(cameraId).snapshotFile;
     return fs.existsSync(file) ? file : null;

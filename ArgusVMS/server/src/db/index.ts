@@ -14,8 +14,25 @@ db.exec('PRAGMA synchronous = NORMAL');
 db.exec('PRAGMA foreign_keys = ON');
 db.exec('PRAGMA busy_timeout = 5000');
 db.exec(SCHEMA_SQL);
+migrate();
 
 log.info(`catalogue ready at ${config.dbFile}`);
+
+/**
+ * Columns added after a release cannot come from CREATE TABLE IF NOT EXISTS,
+ * so they are applied here against the live table definition.
+ */
+function migrate(): void {
+  const columns = (table: string): Set<string> => new Set(
+    db.prepare(`PRAGMA table_info(${table})`).all().map((row) => String((row as { name: string }).name)),
+  );
+
+  const cameraColumns = columns('cameras');
+  if (!cameraColumns.has('analytics')) {
+    db.exec(`ALTER TABLE cameras ADD COLUMN analytics TEXT NOT NULL DEFAULT '{}'`);
+    log.info('migrated: cameras.analytics');
+  }
+}
 
 type Param = string | number | bigint | null | Uint8Array;
 

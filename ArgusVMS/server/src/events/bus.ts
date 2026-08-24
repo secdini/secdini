@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { WatchlistHit } from '../domain/analytics.js';
 import type { CameraState, ExportJob, VmsEvent } from '../domain/types.js';
 
 export interface BusMessages {
@@ -9,6 +10,8 @@ export interface BusMessages {
   'event.updated': VmsEvent;
   'export.updated': ExportJob;
   'motion.level': { cameraId: string; level: number; at: number };
+  'object.detected': { cameraId: string; objectId: string; class: string; text: string; at: number };
+  'watchlist.hit': WatchlistHit;
   'storage.pressure': { usedBytes: number; quotaBytes: number };
 }
 

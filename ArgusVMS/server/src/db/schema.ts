@@ -187,4 +187,84 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS objects (
+  id          TEXT PRIMARY KEY,
+  camera_id   TEXT REFERENCES cameras(id) ON DELETE CASCADE,
+  track_id    TEXT NOT NULL DEFAULT '',
+  class       TEXT NOT NULL,
+  at          INTEGER NOT NULL,
+  ended_at    INTEGER,
+  confidence  REAL NOT NULL DEFAULT 0,
+  text        TEXT NOT NULL DEFAULT '',
+  raw_text    TEXT NOT NULL DEFAULT '',
+  bbox        TEXT NOT NULL DEFAULT '{}',
+  attributes  TEXT NOT NULL DEFAULT '{}',
+  thumb       TEXT,
+  frames      INTEGER NOT NULL DEFAULT 1,
+  event_id    TEXT REFERENCES events(id) ON DELETE SET NULL,
+  expires_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS objects_by_time ON objects (class, at DESC);
+CREATE INDEX IF NOT EXISTS objects_by_camera ON objects (camera_id, at DESC);
+CREATE INDEX IF NOT EXISTS objects_by_text ON objects (text);
+CREATE INDEX IF NOT EXISTS objects_by_expiry ON objects (expires_at);
+
+/*
+ * Biometric templates live in their own table, never inline on the object, so
+ * that purging them is a single delete that cannot miss a copy.
+ */
+CREATE TABLE IF NOT EXISTS object_templates (
+  object_id TEXT PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+  vector    BLOB NOT NULL,
+  dims      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watchlists (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  purpose     TEXT NOT NULL DEFAULT '',
+  severity    TEXT NOT NULL DEFAULT 'alarm',
+  threshold   REAL NOT NULL DEFAULT 0.55,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  created_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watchlist_entries (
+  id           TEXT PRIMARY KEY,
+  watchlist_id TEXT NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE,
+  label        TEXT NOT NULL,
+  plate        TEXT NOT NULL DEFAULT '',
+  vector       BLOB,
+  dims         INTEGER NOT NULL DEFAULT 0,
+  notes        TEXT NOT NULL DEFAULT '',
+  authority    TEXT NOT NULL DEFAULT '',
+  expires_at   INTEGER NOT NULL,
+  created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS watchlist_entries_by_list ON watchlist_entries (watchlist_id);
+CREATE INDEX IF NOT EXISTS watchlist_entries_by_plate ON watchlist_entries (plate);
+CREATE INDEX IF NOT EXISTS watchlist_entries_by_expiry ON watchlist_entries (expires_at);
+
+/*
+ * A hit is a candidate until a person confirms it. Nothing in the system may
+ * treat an unconfirmed hit as an identification.
+ */
+CREATE TABLE IF NOT EXISTS watchlist_hits (
+  id           TEXT PRIMARY KEY,
+  watchlist_id TEXT REFERENCES watchlists(id) ON DELETE CASCADE,
+  entry_id     TEXT REFERENCES watchlist_entries(id) ON DELETE CASCADE,
+  object_id    TEXT REFERENCES objects(id) ON DELETE CASCADE,
+  camera_id    TEXT REFERENCES cameras(id) ON DELETE SET NULL,
+  at           INTEGER NOT NULL,
+  score        REAL NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'candidate',
+  reviewed_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reviewed_at  INTEGER,
+  event_id     TEXT REFERENCES events(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS watchlist_hits_by_time ON watchlist_hits (at DESC);
 `;

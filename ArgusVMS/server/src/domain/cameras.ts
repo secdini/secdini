@@ -1,6 +1,15 @@
 import { all, bool, get, run, transaction } from '../db/index.js';
 import { newId } from '../util/ids.js';
-import type { Camera, CameraRow, CameraState, Tag } from './types.js';
+import type { Camera, CameraAnalyticsConfig, CameraRow, CameraState, Tag } from './types.js';
+
+function parseAnalytics(raw: string): CameraAnalyticsConfig {
+  try {
+    const parsed = JSON.parse(raw || '{}') as CameraAnalyticsConfig;
+    return typeof parsed === 'object' && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 export function mapCamera(row: CameraRow, tags: string[]): Camera {
   return {
@@ -24,6 +33,7 @@ export function mapCamera(row: CameraRow, tags: string[]): Camera {
     state: row.state as CameraState,
     stateChangedAt: row.state_changed_at,
     lastError: row.last_error,
+    analytics: parseAnalytics(row.analytics ?? '{}'),
     tags,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -76,6 +86,7 @@ export interface CameraInput {
   motionSensitivity?: number;
   ptzKind?: Camera['ptzKind'];
   ptzUrl?: string;
+  analytics?: CameraAnalyticsConfig;
   tags?: string[];
 }
 
@@ -86,8 +97,8 @@ export function createCamera(input: CameraInput): Camera {
     run(
       `INSERT INTO cameras (id, name, description, location, source_kind, source_url, username, password,
         transport, enabled, recording_mode, retention_days, transcode, motion_enabled, motion_sensitivity,
-        ptz_kind, ptz_url, state, state_changed_at, last_error, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
+        ptz_kind, ptz_url, analytics, state, state_changed_at, last_error, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
       id,
       input.name,
       input.description ?? '',
@@ -105,6 +116,7 @@ export function createCamera(input: CameraInput): Camera {
       input.motionSensitivity ?? 55,
       input.ptzKind ?? 'none',
       input.ptzUrl ?? '',
+      JSON.stringify(input.analytics ?? {}),
       'offline',
       now,
       now,
@@ -131,6 +143,7 @@ const UPDATABLE: Array<[keyof CameraInput, string, (value: unknown) => string | 
   ['motionSensitivity', 'motion_sensitivity', (v) => Number(v)],
   ['ptzKind', 'ptz_kind', (v) => String(v)],
   ['ptzUrl', 'ptz_url', (v) => String(v)],
+  ['analytics', 'analytics', (v) => JSON.stringify(v ?? {})],
 ];
 
 export function updateCamera(id: string, input: Partial<CameraInput>): Camera | undefined {

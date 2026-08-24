@@ -29,6 +29,8 @@ const REQUIRED: Partial<Record<keyof BusMessages, Permission>> = {
   'event.updated': 'events.view',
   'export.updated': 'video.export',
   'motion.level': 'camera.view',
+  'object.detected': 'analytics.view',
+  'watchlist.hit': 'analytics.view',
   'storage.pressure': 'system.manage',
 };
 

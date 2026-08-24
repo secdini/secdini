@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { all, get, run } from './index.js';
+import { createWatchlist, createEntry } from '../domain/analytics.js';
 import { createCamera, createTag, listTags } from '../domain/cameras.js';
+import { DAY } from '../util/time.js';
 import { countUsers, createUser, ensureBuiltinRoles, getRoleByName } from '../domain/users.js';
 import { logger } from '../util/log.js';
 
@@ -51,13 +53,31 @@ export function seedDemo(): void {
     tagIds.set(name, existing?.id ?? createTag(name, 'group', null).id);
   }
 
-  const demo: Array<{ name: string; location: string; group: string; ptz: boolean; mode: 'continuous' | 'motion' }> = [
+  interface DemoCamera {
+    name: string;
+    location: string;
+    group: string;
+    ptz: boolean;
+    mode: 'continuous' | 'motion';
+    /** Simulated scene descriptor; vehicle scenes carry a readable plate. */
+    scene?: string;
+    plates?: boolean;
+  }
+
+  const demo: DemoCamera[] = [
     { name: 'Lobby North', location: 'Building A · Ground', group: 'Building A', ptz: false, mode: 'continuous' },
     { name: 'Lobby South', location: 'Building A · Ground', group: 'Building A', ptz: true, mode: 'continuous' },
     { name: 'Loading Bay', location: 'Building A · Rear', group: 'Building A', ptz: true, mode: 'motion' },
     { name: 'Stairwell 2', location: 'Building B · Level 3', group: 'Building B', ptz: false, mode: 'motion' },
     { name: 'Server Room', location: 'Building B · Basement', group: 'Building B', ptz: false, mode: 'continuous' },
-    { name: 'Car Park East', location: 'Perimeter', group: 'Perimeter', ptz: true, mode: 'continuous' },
+    {
+      name: 'Car Park East', location: 'Perimeter', group: 'Perimeter', ptz: true, mode: 'continuous',
+      scene: 'sim:scene=vehicle&plate=7ABC123', plates: true,
+    },
+    {
+      name: 'Gate Entry', location: 'Perimeter · Barrier', group: 'Perimeter', ptz: false, mode: 'continuous',
+      scene: 'sim:scene=vehicle&plate=MKX4471', plates: true,
+    },
   ];
 
   for (const entry of demo) {
@@ -66,15 +86,37 @@ export function seedDemo(): void {
       location: entry.location,
       description: 'Simulated source for demonstration.',
       sourceKind: 'simulated',
+      sourceUrl: entry.scene ?? '',
       recordingMode: entry.mode,
       retentionDays: 3,
       motionEnabled: true,
       motionSensitivity: 60,
       ptzKind: entry.ptz ? 'simulated' : 'none',
+      // Plate reading is on for the forecourt cameras. Face recognition is not
+      // switched on anywhere by the seed: it needs a deliberate decision.
+      analytics: entry.plates ? { plate: { enabled: true, grammar: 'free' } } : {},
       tags: [tagIds.get(entry.group)!],
     });
-    log.info(`seeded ${camera.name}`);
+    log.info(`seeded ${camera.name}${entry.plates ? ' (plate reading on)' : ''}`);
   }
+
+  const watchlist = createWatchlist({
+    name: 'Barred vehicles',
+    kind: 'plate',
+    purpose: 'Vehicles refused entry to the site by the facilities manager.',
+    severity: 'alarm',
+    createdBy: null,
+  });
+  createEntry({
+    watchlistId: watchlist.id,
+    label: 'Demo — barred contractor van',
+    plate: '7ABC123',
+    notes: 'Seeded so the demonstration produces a watchlist hit.',
+    authority: 'demo seed',
+    expiresAt: Date.now() + 30 * DAY,
+    createdBy: null,
+  });
+  log.info('seeded plate watchlist "Barred vehicles" with one entry');
 }
 
 const invokedDirectly = process.argv[1]?.includes('seed');

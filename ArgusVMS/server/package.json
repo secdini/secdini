@@ -10,13 +10,17 @@
     "start": "node dist/index.js",
     "seed": "tsx src/db/seed.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "fetch-models": "tsx scripts/fetch-models.ts"
   },
   "dependencies": {
+    "@tensorflow/tfjs-core": "^4.22.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "face-api.js": "^0.22.2",
     "jsonwebtoken": "^9.0.2",
+    "sharp": "^0.35.3",
     "ws": "^8.18.0",
     "zod": "^3.24.1"
   },
