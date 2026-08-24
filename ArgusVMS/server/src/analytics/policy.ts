@@ -21,6 +21,8 @@ export interface AnalyticsPolicy {
   maxEntryDays: number;
   /** Notice shown in the UI and intended for on-site signage. */
   noticeText: string;
+  /** Which plate detector to use: auto, neural or gradient. */
+  plateDetector: 'auto' | 'neural' | 'gradient';
 }
 
 const DEFAULTS: AnalyticsPolicy = {
@@ -31,7 +33,13 @@ const DEFAULTS: AnalyticsPolicy = {
   noticeText:
     'This site operates video analytics. Ask the operator for the privacy notice '
     + 'covering what is recorded, why, and how long it is kept.',
+  plateDetector: 'auto',
 };
+
+function readDetector(): AnalyticsPolicy['plateDetector'] {
+  const raw = readSetting('analytics.plate.detector', 'auto');
+  return raw === 'neural' || raw === 'gradient' ? raw : 'auto';
+}
 
 export function readPolicy(): AnalyticsPolicy {
   return {
@@ -40,6 +48,7 @@ export function readPolicy(): AnalyticsPolicy {
     plateRetentionDays: Number(readSetting('analytics.plate.retentionDays', String(DEFAULTS.plateRetentionDays))),
     maxEntryDays: Number(readSetting('analytics.face.maxEntryDays', String(DEFAULTS.maxEntryDays))),
     noticeText: readSetting('analytics.notice', DEFAULTS.noticeText),
+    plateDetector: readDetector(),
   };
 }
 
@@ -57,5 +66,6 @@ export function writePolicy(policy: Partial<AnalyticsPolicy>): AnalyticsPolicy {
   writeSetting('analytics.plate.retentionDays', String(next.plateRetentionDays));
   writeSetting('analytics.face.maxEntryDays', String(next.maxEntryDays));
   writeSetting('analytics.notice', next.noticeText);
+  writeSetting('analytics.plate.detector', next.plateDetector);
   return next;
 }

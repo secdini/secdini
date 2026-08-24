@@ -33,5 +33,9 @@
     "@types/ws": "^8.5.13",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "optionalDependencies": {
+    "@techstark/opencv-js": "^5.0.0-release.1",
+    "onnxruntime-web": "^1.29.0"
   }
 }

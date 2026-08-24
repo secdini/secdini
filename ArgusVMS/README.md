@@ -69,7 +69,8 @@ locked bookmark pins its footage against all three.
 - ffmpeg and ffprobe 6 or later on `PATH`
 - A browser that can decode H.264 — every mainstream one does
 - `tesseract-ocr`, for plate reading
-- For face recognition: `npm run fetch-models --workspace=server`, roughly 7 MB
+- For the neural plate detector and face recognition:
+  `npm run fetch-models --workspace=server`, roughly 11 MB
 
 ```bash
 # Debian/Ubuntu
@@ -145,7 +146,9 @@ Everything is environment variables; none are required.
 | `ARGUS_ANALYTICS_FPS` | `2` | Frames per second offered to recognition |
 | `ARGUS_ANALYTICS_WIDTH` | `960` | Width recognition runs at |
 | `ARGUS_ANALYTICS_ALWAYS` | — | `1` analyses continuously instead of only during motion |
-| `ARGUS_MODEL_DIR` | `<data>/models` | Face recognition weights |
+| `ARGUS_MODEL_DIR` | `<data>/models` | Face and plate detector weights |
+| `ARGUS_PLATE_INFER_SIZE` | `640` | Longest side the plate network runs at |
+| `ARGUS_PLATE_MODEL_URL` | — | Fetch the plate model from here instead of PyPI |
 | `ARGUS_FFMPEG` / `ARGUS_FFPROBE` | `ffmpeg` / `ffprobe` | Binary locations |
 | `ARGUS_JWT_SECRET` | generated | Overrides the persisted secret |
 
@@ -154,27 +157,67 @@ Everything is environment variables; none are required.
 Enable it per camera under **Admin → Cameras → Recognition**, and set the local
 plate format if you know it.
 
-The reader works without a model file. Characters on a plate are a dense run of
-vertical edges packed into a short wide box, and that signature survives at
-resolutions where the characters themselves are barely legible — so candidates
-are found by smearing the horizontal gradient sideways and filtering the blobs
-on plate geometry. Each candidate is enlarged, normalised and passed to
-Tesseract with the character set restricted.
+Plates are found, rectified, read, and then voted on.
 
-Two things then turn readings into an answer. The **format grammar** knows that
-position four of a `AAADDDD` plate cannot be a letter, so it corrects the
-confusions OCR reliably makes — `O` for `0`, `I` for `1`, `B` for `8` — and
-counts anything else against the reading's confidence. **Voting across the pass**
-takes every frame the plate was visible in, picks the reading with the most
-confidence-weighted support, and then settles individual characters among the
-readings that agree on the length. A single frame that invents a character
-cannot decide the plate.
+**Finding them.** Two detectors sit behind one interface. The **heuristic** needs
+no model: characters on a plate are a dense run of vertical edges packed into a
+short wide box, a signature that survives at resolutions where the characters
+themselves are barely legible, so candidates come from smearing the horizontal
+gradient sideways and filtering the blobs on plate geometry. The **network** is
+DBNet (PP-OCRv4 detection) run on WebAssembly, which outlines text as
+quadrilaterals rather than upright boxes.
 
-Measured on synthetic scenes here: correct on 8 of 9 renderings down to a 90 px
-plate under blur and sensor noise, at about 150 ms a frame. Real plates at an
-angle, at night, or behind a dirty lens are harder than anything in that set —
-a trained detector earns its keep there, and the engine interface is where one
-would go.
+**Rectifying them.** A quadrilateral means the plate's corners are known, so it
+can be warped square before the recogniser sees it — a plate photographed from
+the side is a trapezium, and OCR trained on flat text loses badly on that. The
+warp lands the plate on a flat canvas with a quiet margin around it, because a
+crop whose glyphs touch the edge makes the line segmenter invent characters at
+the border.
+
+**Reading them.** Tesseract with the character set restricted, then the
+**format grammar**, which knows that position four of an `AAADDDD` plate cannot
+be a letter and corrects the confusions OCR reliably makes — `O` for `0`, `I`
+for `1`, `B` for `8` — counting anything else against the reading's confidence.
+
+**Deciding.** Voting across the pass takes every frame the plate was visible in,
+picks the reading with the most confidence-weighted support, then settles
+individual characters among the readings that agree on the length. A single
+frame that invents a character cannot decide the plate, and a partial read
+caught as the car leaves the frame merges into the record it belongs to rather
+than becoming a vehicle of its own.
+
+### Which detector, and what the measurements say
+
+The trained detector was added expecting it to beat the heuristic. On every
+scene this repository can generate, it does not:
+
+| Detector | Correct | Time per frame |
+| --- | --- | --- |
+| Heuristic | 12/12 | 117 ms |
+| Network (DBNet) | 1/12 | 243 ms |
+| Automatic (heuristic, then network) | 12/12 | 123 ms |
+
+Twelve renderings: three plates at four viewing angles, with blur. The network
+finds the plate and the warp is correct — the rectified crops are clean and
+legible to the eye — but its regions hug the glyphs, and Tesseract reads those
+worse than it reads the looser crop the heuristic produces.
+
+Two honest caveats in opposite directions. The test scenes are synthetic and
+high-contrast, which flatters a gradient detector: the heuristic gets no hard
+case here, and the failure the network was meant to fix — a real plate at night,
+at a steep angle, against clutter — is not something these scenes reproduce. And
+a general text detector is not a plate detector; a network trained on plates
+would very likely change this result.
+
+So `auto`, the default, runs the heuristic first and only asks the network when
+the heuristic comes back with nothing. On this evidence that is the only
+defensible arrangement: the network can add a read, never remove one. Set
+**Admin → Analytics → Plate detector** to *Network only* to measure it against
+your own cameras, which is the measurement that actually matters.
+
+The network needs its model: `npm run fetch-models --workspace=server` pulls it
+(about 4.5 MB) out of a published Python wheel, which is a stable versioned home
+for the weights. Plate reading works without it.
 
 ## Face recognition
 
@@ -295,9 +338,10 @@ POST /api/investigations/:id/export      GET  /api/system/health
 - **Motion detection is motion, not classification.** It says *something moved*,
   not *a person*. Wind in a tree fires it; tuning is per-camera sensitivity and
   nothing more.
-- **Plate localisation is classical, not learned.** It handles plates roughly
-  square-on to the camera. Steep angles, night glare and cluttered frames are
-  where a trained detector would be substantially better.
+- **Plate detection is heuristic by default.** A trained detector ships
+  alongside it and is measured above; it did not win on the scenes available
+  here. Steep angles, night glare and cluttered frames are still where a
+  plate-specific network would be expected to earn its place.
 - **Face recognition is CPU-bound and unvalidated here.** See above: seconds per
   frame without a GPU, and no accuracy figures, because measuring them honestly
   needs real faces.

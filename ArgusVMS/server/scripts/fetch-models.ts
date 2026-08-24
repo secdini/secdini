@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../src/config.js';
 import { REQUIRED_MODELS } from '../src/analytics/face/engine.js';
+import { PLATE_MODEL_FILE } from '../src/analytics/plate/neural.js';
+import { extractFromZip } from '../src/util/zip.js';
 
 /**
  * Face recognition weights are not vendored into the repository: they are
@@ -40,9 +42,76 @@ function curl(url: string, target: string): Promise<number> {
   });
 }
 
+/**
+ * The plate detector is a text-detection network published inside a Python
+ * wheel. Fetching it from there is not elegant, but it is a stable, versioned
+ * home for the weights that does not depend on a release asset staying put.
+ */
+const PLATE_PACKAGE = process.env.ARGUS_PLATE_PACKAGE ?? 'rapidocr-onnxruntime';
+const PLATE_ENTRY = /ch_PP-OCRv4_det_infer\.onnx$/;
+
+async function fetchPlateModel(): Promise<number> {
+  const target = path.join(config.modelDir, PLATE_MODEL_FILE);
+  if (fs.existsSync(target) && fs.statSync(target).size > 0) {
+    console.log(`  have    ${PLATE_MODEL_FILE}`);
+    return 0;
+  }
+
+  const direct = process.env.ARGUS_PLATE_MODEL_URL;
+  if (direct) {
+    const bytes = await download(direct, target);
+    console.log(`  fetched ${PLATE_MODEL_FILE} (${(bytes / 1024 / 1024).toFixed(1)} MB)`);
+    return bytes;
+  }
+
+  const index = `https://pypi.org/pypi/${PLATE_PACKAGE}/json`;
+  const metadata = JSON.parse((await fetchText(index)) || '{}') as {
+    urls?: Array<{ filename: string; url: string; packagetype: string }>;
+  };
+  const wheel = metadata.urls?.find((entry) => entry.packagetype === 'bdist_wheel');
+  if (!wheel) throw new Error(`no wheel published for ${PLATE_PACKAGE}`);
+
+  const archivePath = path.join(config.modelDir, `.${PLATE_PACKAGE}.whl`);
+  console.log(`  fetching ${wheel.filename}`);
+  await download(wheel.url, archivePath);
+
+  const archive = fs.readFileSync(archivePath);
+  const model = extractFromZip(archive, (name) => PLATE_ENTRY.test(name));
+  fs.rmSync(archivePath, { force: true });
+  if (!model) throw new Error('the wheel did not contain the detection model');
+
+  fs.writeFileSync(target, model);
+  console.log(`  fetched ${PLATE_MODEL_FILE} (${(model.length / 1024 / 1024).toFixed(1)} MB)`);
+  return model.length;
+}
+
+async function fetchText(url: string): Promise<string> {
+  try {
+    const response = await fetch(url);
+    if (response.ok) return await response.text();
+  } catch {
+    /* fall through to curl, which honours a proxy */
+  }
+  const temporary = path.join(config.modelDir, '.index.json');
+  const bytes = await curl(url, temporary);
+  if (bytes === 0) throw new Error(`could not read ${url}`);
+  const text = fs.readFileSync(temporary, 'utf8');
+  fs.rmSync(temporary, { force: true });
+  return text;
+}
+
 async function main(): Promise<void> {
   fs.mkdirSync(config.modelDir, { recursive: true });
-  console.log(`fetching face recognition models into ${config.modelDir}`);
+  console.log(`fetching models into ${config.modelDir}`);
+  console.log('plate detector:');
+  let plateBytes = 0;
+  try {
+    plateBytes = await fetchPlateModel();
+  } catch (error) {
+    console.error(`  could not fetch the plate detector: ${error instanceof Error ? error.message : error}`);
+    console.error('  plate reading still works without it, using the built-in heuristic detector.');
+  }
+  console.log('face recognition:');
 
   let total = 0;
   for (const file of REQUIRED_MODELS) {
@@ -56,6 +125,7 @@ async function main(): Promise<void> {
     console.log(`  fetched ${file} (${(bytes / 1024).toFixed(0)} KB)`);
   }
 
+  total += plateBytes;
   console.log(total > 0 ? `done, ${(total / 1024 / 1024).toFixed(1)} MB fetched` : 'done, everything was already present');
   console.log('Face recognition also needs the system biometric switch turned on in Admin → Analytics.');
 }

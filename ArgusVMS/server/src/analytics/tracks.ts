@@ -12,6 +12,8 @@ export interface Track {
   bestConfidence: number;
   /** Every reading this track produced, weighted by confidence. Plates only. */
   readings: Array<{ text: string; confidence: number }>;
+  /** Attributes from the strongest detection: which detector, whether warped. */
+  attributes: Record<string, string | number>;
   /** The strongest embedding seen on this track. Faces only. */
   embedding: Float32Array | null;
   embeddingQuality: number;

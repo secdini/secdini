@@ -277,6 +277,7 @@ export interface WatchlistHit {
 }
 
 export interface AnalyticsPolicy {
+  plateDetector: 'auto' | 'neural' | 'gradient';
   faceEnabled: boolean;
   faceRetentionDays: number;
   plateRetentionDays: number;
@@ -286,6 +287,7 @@ export interface AnalyticsPolicy {
 
 export interface AnalyticsStatus {
   engines: Array<{ id: string; label: string; ok: boolean; detail: string }>;
+  plateDetectors?: Array<{ id: string; label: string; ok: boolean; detail: string; active: boolean }>;
   grammars: Array<{ id: string; label: string; positions: string }>;
   policy: AnalyticsPolicy;
 }

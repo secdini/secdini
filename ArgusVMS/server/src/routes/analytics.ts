@@ -10,7 +10,7 @@ import {
   normalisePlate, purgeExpiredObjects, reviewHit, updateWatchlist,
 } from '../domain/analytics.js';
 import { recordAudit } from '../domain/users.js';
-import { analyticsActivity, engineStatus } from '../analytics/dispatcher.js';
+import { analyticsActivity, engineStatus, plateDetectorStatus } from '../analytics/dispatcher.js';
 import { GRAMMARS } from '../analytics/plate/grammar.js';
 import { readPolicy, writePolicy } from '../analytics/policy.js';
 import { bus } from '../events/bus.js';
@@ -27,6 +27,7 @@ analyticsRouter.get('/status', requirePermission('analytics.view'), handle(async
   const policy = readPolicy();
   res.json({
     engines: engineStatus(),
+    plateDetectors: await plateDetectorStatus(),
     grammars: GRAMMARS,
     policy,
     activity: analyticsActivity(),
@@ -39,6 +40,7 @@ const policySchema = z.object({
   plateRetentionDays: z.number().int().min(1).max(730).optional(),
   maxEntryDays: z.number().int().min(1).max(1095).optional(),
   noticeText: z.string().max(2000).optional(),
+  plateDetector: z.enum(['auto', 'neural', 'gradient']).optional(),
 });
 
 analyticsRouter.put('/policy', requirePermission('analytics.manage'), handle(async (req, res) => {

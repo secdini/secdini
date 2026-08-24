@@ -151,6 +151,31 @@ export function findRecentReading(
   return row ? mapObject(row) : undefined;
 }
 
+/**
+ * A recent record whose reading contains this one, or is contained by it.
+ *
+ * A plate leaving the frame gives a few frames of half a plate. Those readings
+ * are not wrong, they are incomplete, and left alone each becomes a record of a
+ * vehicle that never existed.
+ */
+export function findOverlappingReading(
+  cameraId: string,
+  text: string,
+  since: number,
+): DetectionRecord | undefined {
+  if (text.length < 3) return undefined;
+  const recent = all<ObjectRow>(
+    `${SELECT_OBJECT} WHERE o.camera_id = ? AND o.class = 'plate' AND o.ended_at >= ?
+     ORDER BY o.ended_at DESC LIMIT 12`,
+    cameraId, since,
+  ).map(mapObject);
+
+  return recent.find((candidate) => (
+    candidate.text.length >= 3
+    && (candidate.text.includes(text) || text.includes(candidate.text))
+  ));
+}
+
 /** Fold a repeat sighting into the record that is already open for it. */
 export function mergeReading(id: string, input: {
   endedAt: number;

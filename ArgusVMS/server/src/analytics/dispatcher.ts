@@ -3,8 +3,8 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { run } from '../db/index.js';
 import {
-  attachEvent, findRecentReading, insertObject, matchFace, matchPlate, mergeReading,
-  purgeExpiredObjects, recordHit,
+  attachEvent, findOverlappingReading, findRecentReading, insertObject, matchFace, matchPlate,
+  mergeReading, purgeExpiredObjects, recordHit,
 } from '../domain/analytics.js';
 import { createEvent } from '../domain/events.js';
 import { recordAudit } from '../domain/users.js';
@@ -112,6 +112,11 @@ export function analyticsActivity(): Array<{
   }));
 }
 
+/** Which plate detectors exist, whether each is usable, and which are in play. */
+export function plateDetectorStatus() {
+  return plateEngine.detectors();
+}
+
 export function engineStatus(): Array<{ id: string; label: string; ok: boolean; detail: string }> {
   return [plateEngine, faceEngine].map((engine) => ({
     id: engine.id,
@@ -190,6 +195,9 @@ async function analyseFrame(
       existing.lastSeenAt = at;
       existing.frames += 1;
       existing.bbox = detection.bbox;
+      if (detection.confidence >= existing.bestConfidence) {
+        existing.attributes = { ...(detection.attributes ?? {}) } as Record<string, string | number>;
+      }
       existing.bestConfidence = Math.max(existing.bestConfidence, detection.confidence);
       if (detection.text) addVote(existing, detection.text, detection.confidence);
       if (detection.embedding && detection.confidence > existing.embeddingQuality) {
@@ -212,6 +220,7 @@ async function analyseFrame(
       frames: 1,
       bbox: detection.bbox,
       bestConfidence: detection.confidence,
+      attributes: { ...(detection.attributes ?? {}) } as Record<string, string | number>,
       readings: [],
       embedding: detection.embedding ?? null,
       embeddingQuality: detection.embedding ? detection.confidence : 0,
@@ -263,8 +272,12 @@ function finaliseTrack(track: Track): void {
     }
 
     // The same plate again within seconds is the same vehicle still going past,
-    // not a second one, so it extends the existing record.
-    const recent = findRecentReading(track.cameraId, 'plate', voted.text, track.startedAt - SAME_PASS_MS);
+    // not a second one, so it extends the existing record. A partial read —
+    // half a plate caught as the car leaves the frame — is the same vehicle
+    // too, which is what keeps "MKX4" from becoming a record of its own
+    // alongside "MKX4471".
+    const recent = findRecentReading(track.cameraId, 'plate', voted.text, track.startedAt - SAME_PASS_MS)
+      ?? findOverlappingReading(track.cameraId, voted.text, track.startedAt - SAME_PASS_MS);
     if (recent) {
       mergeReading(recent.id, {
         endedAt: track.lastSeenAt,
@@ -288,6 +301,7 @@ function finaliseTrack(track: Track): void {
       rawText: voted.text,
       bbox: track.bbox,
       attributes: {
+        ...track.attributes,
         agreement: Number(voted.agreement.toFixed(3)),
         frames: track.frames,
       },
@@ -325,7 +339,7 @@ function finaliseTrack(track: Track): void {
     frames: track.frames,
     confidence: track.bestConfidence,
     bbox: track.bbox,
-    attributes: { frames: track.frames },
+    attributes: { ...track.attributes, frames: track.frames },
     retentionDays: policy.faceRetentionDays,
     embedding: track.embedding,
   });

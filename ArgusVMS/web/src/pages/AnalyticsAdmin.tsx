@@ -77,6 +77,51 @@ export function AnalyticsAdmin() {
 
       <div className="panel">
         <div className="panel-head">
+          <h2>Plate detector</h2>
+        </div>
+        <div className="panel-body">
+          <p className="muted" style={{ marginTop: 0 }}>
+            How plates are found in the frame before they are read. The heuristic needs no model and, on the
+            scenes this system has been measured against, reads more plates than the network does. Automatic
+            runs the heuristic first and only asks the network when the heuristic finds nothing, so it can add
+            a read but never lose one.
+          </p>
+          <div className="segmented" style={{ marginBottom: 12 }}>
+            {(['auto', 'gradient', 'neural'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={policy.plateDetector === option ? 'on' : ''}
+                disabled={!can('analytics.manage')}
+                onClick={() => void savePolicy({ plateDetector: option })}
+              >
+                {option === 'auto' ? 'Automatic' : option === 'gradient' ? 'Heuristic only' : 'Network only'}
+              </button>
+            ))}
+          </div>
+          <table className="grid">
+            <tbody>
+              {(status.plateDetectors ?? []).map((detector) => (
+                <tr key={detector.id}>
+                  <td style={{ width: 220 }}>
+                    <strong>{detector.label}</strong>
+                    {detector.active ? <span className="badge ok" style={{ marginLeft: 6 }}>in use</span> : null}
+                  </td>
+                  <td>
+                    <span className={`badge ${detector.ok ? 'ok' : 'warning'}`}>
+                      {detector.ok ? 'available' : 'unavailable'}
+                    </span>
+                  </td>
+                  <td className="muted">{detector.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-head">
           <h2>Biometric identification</h2>
           <span className="spacer" />
           <span className={`badge ${policy.faceEnabled ? 'alarm' : ''}`}>

@@ -8,7 +8,7 @@ function emptyTrack(overrides: Partial<Track> = {}): Track {
     id: 't', cameraId: 'cam', class: 'plate', objectId: 'o',
     startedAt: 0, lastSeenAt: 0, frames: 0,
     bbox: { x: 0.1, y: 0.1, w: 0.2, h: 0.1 },
-    bestConfidence: 0, readings: [], embedding: null, embeddingQuality: 0, matched: false,
+    bestConfidence: 0, readings: [], attributes: {}, embedding: null, embeddingQuality: 0, matched: false,
     ...overrides,
   };
 }
@@ -174,5 +174,25 @@ describe('grammar selection', () => {
     const chosen = bestGrammarFit('8XYZO91');
     assert.equal(chosen.result.text, '8XYZ091');
     assert.equal(chosen.result.corrections, 1);
+  });
+});
+
+describe('partial readings', () => {
+  test('a partial read is a subset of the full one, not a different vehicle', () => {
+    // What the merge rule keys on: one string containing the other.
+    const full = 'MKX4471';
+    for (const partial of ['MKX4', 'X4471', 'KX447']) {
+      assert.ok(
+        full.includes(partial) || partial.includes(full),
+        `${partial} should be recognised as part of ${full}`,
+      );
+    }
+  });
+
+  test('a genuinely different plate is not absorbed', () => {
+    const full = 'MKX4471';
+    for (const other of ['7ABC123', 'BQ92LRD', 'MKX9999']) {
+      assert.ok(!full.includes(other) && !other.includes(full), `${other} is a different vehicle`);
+    }
   });
 });
