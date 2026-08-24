@@ -128,7 +128,10 @@ export async function localisePlates(jpeg: Buffer, maxCandidates = 4): Promise<L
       if (aspect < MIN_ASPECT || aspect > MAX_ASPECT) continue;
       if (fill < 0.45) continue;
 
-      const padX = Math.round(boxWidth * 0.06) + CELL;
+      // Generous horizontal margin: the gradient blob stops at the last
+      // character's edge, so a tight crop clips the first and last glyphs —
+      // and OCR reads better with a quiet border anyway.
+      const padX = Math.round(boxWidth * 0.1) + CELL * 2;
       const padY = Math.round(boxHeight * 0.22) + CELL;
       const left = Math.max(0, minX * CELL - padX);
       const top = Math.max(0, minY * CELL - padY);

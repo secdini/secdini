@@ -2,6 +2,11 @@ export type CameraState = 'streaming' | 'connecting' | 'offline' | 'disabled' | 
 export type RecordingMode = 'continuous' | 'motion' | 'off';
 export type EventSeverity = 'info' | 'warning' | 'alarm' | 'critical';
 
+export interface CameraAnalytics {
+  plate?: { enabled: boolean; minConfidence?: number; grammar?: string };
+  face?: { enabled: boolean; purpose?: string; minConfidence?: number; storeAllDetections?: boolean };
+}
+
 export interface Camera {
   id: string;
   name: string;
@@ -23,6 +28,7 @@ export interface Camera {
   state: CameraState;
   stateChangedAt: number | null;
   lastError: string;
+  analytics: CameraAnalytics;
   tags: string[];
   createdAt: number;
   updatedAt: number;
@@ -203,4 +209,83 @@ export interface SessionInfo {
   user: { id: string; username: string; displayName: string; roleId: string; roleName: string };
   permissions: string[];
   cameraScope?: string[] | null;
+}
+
+/* ------------------------------- analytics ------------------------------- */
+
+export type ObjectClass = 'plate' | 'face';
+
+export interface Detection {
+  id: string;
+  cameraId: string | null;
+  cameraName?: string;
+  trackId: string;
+  class: ObjectClass;
+  at: number;
+  endedAt: number | null;
+  confidence: number;
+  text: string;
+  rawText: string;
+  bbox: { x: number; y: number; w: number; h: number };
+  attributes: Record<string, unknown>;
+  thumb: string | null;
+  frames: number;
+  eventId: string | null;
+  expiresAt: number | null;
+}
+
+export interface Watchlist {
+  id: string;
+  name: string;
+  kind: ObjectClass;
+  purpose: string;
+  severity: string;
+  threshold: number;
+  enabled: boolean;
+  entryCount?: number;
+  createdAt: number;
+}
+
+export interface WatchlistEntry {
+  id: string;
+  watchlistId: string;
+  label: string;
+  plate: string;
+  hasTemplate: boolean;
+  notes: string;
+  authority: string;
+  expiresAt: number;
+  createdAt: number;
+}
+
+export interface WatchlistHit {
+  id: string;
+  watchlistId: string | null;
+  watchlistName?: string;
+  entryId: string | null;
+  label?: string;
+  objectId: string | null;
+  cameraId: string | null;
+  cameraName?: string;
+  at: number;
+  score: number;
+  status: 'candidate' | 'confirmed' | 'rejected';
+  reviewedByName?: string | null;
+  reviewedAt: number | null;
+  thumb?: string | null;
+  text?: string;
+}
+
+export interface AnalyticsPolicy {
+  faceEnabled: boolean;
+  faceRetentionDays: number;
+  plateRetentionDays: number;
+  maxEntryDays: number;
+  noticeText: string;
+}
+
+export interface AnalyticsStatus {
+  engines: Array<{ id: string; label: string; ok: boolean; detail: string }>;
+  grammars: Array<{ id: string; label: string; positions: string }>;
+  policy: AnalyticsPolicy;
 }

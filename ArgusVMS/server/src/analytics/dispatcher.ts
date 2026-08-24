@@ -3,7 +3,8 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { run } from '../db/index.js';
 import {
-  attachEvent, insertObject, matchFace, matchPlate, purgeExpiredObjects, recordHit,
+  attachEvent, findRecentReading, insertObject, matchFace, matchPlate, mergeReading,
+  purgeExpiredObjects, recordHit,
 } from '../domain/analytics.js';
 import { createEvent } from '../domain/events.js';
 import { recordAudit } from '../domain/users.js';
@@ -21,7 +22,9 @@ const log = logger('analytics');
 
 const TICK_MS = 400;
 /** A track with nothing new for this long is finished and gets written out. */
-const TRACK_IDLE_MS = 3500;
+const TRACK_IDLE_MS = 5000;
+/** The same reading again on the same camera inside this window is the same pass. */
+const SAME_PASS_MS = 25_000;
 /** Reads below this agreement across a track are not reported as a plate. */
 const MIN_AGREEMENT = 0.55;
 
@@ -32,6 +35,7 @@ let timer: NodeJS.Timeout | null = null;
 let purgeTimer: NodeJS.Timeout | null = null;
 let busy = false;
 const tracks = new Map<string, Track[]>();
+const lastAnalysed = new Map<string, number>();
 let cursor = 0;
 
 /** Which engines are usable. Re-checked while an engine is unavailable. */
@@ -87,6 +91,27 @@ export function stopAnalytics(): void {
   tracks.clear();
 }
 
+/** Per-camera view of whether analytics is actually seeing anything. */
+export function analyticsActivity(): Array<{
+  cameraId: string;
+  motionActive: boolean;
+  framesCaptured: number;
+  framesDropped: number;
+  frameWaiting: boolean;
+  openTracks: number;
+  lastAnalysedAt: number | null;
+}> {
+  return streamManager.analyticsSources().map((source) => ({
+    cameraId: source.cameraId,
+    motionActive: source.motionActive,
+    framesCaptured: source.frames.captured,
+    framesDropped: source.frames.dropped,
+    frameWaiting: source.frames.waiting,
+    openTracks: (tracks.get(source.cameraId) ?? []).length,
+    lastAnalysedAt: lastAnalysed.get(source.cameraId) ?? null,
+  }));
+}
+
 export function engineStatus(): Array<{ id: string; label: string; ok: boolean; detail: string }> {
   return [plateEngine, faceEngine].map((engine) => ({
     id: engine.id,
@@ -121,6 +146,7 @@ async function tick(): Promise<void> {
       const frame = source.take();
       if (!frame) continue;
 
+      lastAnalysed.set(source.cameraId, Date.now());
       await analyseFrame(source.cameraId, source.config, frame.jpeg, frame.at);
       break;
     }
@@ -186,7 +212,7 @@ async function analyseFrame(
       frames: 1,
       bbox: detection.bbox,
       bestConfidence: detection.confidence,
-      votes: [],
+      readings: [],
       embedding: detection.embedding ?? null,
       embeddingQuality: detection.embedding ? detection.confidence : 0,
       matched: false,
@@ -232,6 +258,19 @@ function finaliseTrack(track: Track): void {
   if (track.class === 'plate') {
     const voted = tally(track);
     if (voted.text.length < 4 || voted.agreement < MIN_AGREEMENT) {
+      dropThumb(track.objectId);
+      return;
+    }
+
+    // The same plate again within seconds is the same vehicle still going past,
+    // not a second one, so it extends the existing record.
+    const recent = findRecentReading(track.cameraId, 'plate', voted.text, track.startedAt - SAME_PASS_MS);
+    if (recent) {
+      mergeReading(recent.id, {
+        endedAt: track.lastSeenAt,
+        frames: track.frames,
+        confidence: track.bestConfidence,
+      });
       dropThumb(track.objectId);
       return;
     }

@@ -127,6 +127,43 @@ export function insertObject(input: {
   return getObject(id)!;
 }
 
+/**
+ * A recent record of the same reading on the same camera.
+ *
+ * One vehicle passing a camera is one event, but the reader does not see its
+ * plate in every frame — a wiper, a reflection or the edge of the view breaks
+ * the run, and the track closes early. Merging identical readings inside a
+ * short window keeps the detection list to one row per pass rather than one
+ * per unbroken run of luck.
+ */
+export function findRecentReading(
+  cameraId: string,
+  objectClass: ObjectClass,
+  text: string,
+  since: number,
+): DetectionRecord | undefined {
+  if (!text) return undefined;
+  const row = get<ObjectRow>(
+    `${SELECT_OBJECT} WHERE o.camera_id = ? AND o.class = ? AND o.text = ? AND o.ended_at >= ?
+     ORDER BY o.ended_at DESC LIMIT 1`,
+    cameraId, objectClass, text, since,
+  );
+  return row ? mapObject(row) : undefined;
+}
+
+/** Fold a repeat sighting into the record that is already open for it. */
+export function mergeReading(id: string, input: {
+  endedAt: number;
+  frames: number;
+  confidence: number;
+}): void {
+  run(
+    `UPDATE objects SET ended_at = MAX(ended_at, ?), frames = frames + ?, confidence = MAX(confidence, ?)
+     WHERE id = ?`,
+    input.endedAt, input.frames, input.confidence, id,
+  );
+}
+
 export function attachEvent(objectId: string, eventId: string): void {
   run('UPDATE objects SET event_id = ? WHERE id = ?', eventId, objectId);
 }

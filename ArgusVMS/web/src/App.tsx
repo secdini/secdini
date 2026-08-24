@@ -7,6 +7,7 @@ import { Modal, Field, Toasts } from './components/ui';
 import { clockTime } from './format';
 import { Admin } from './pages/Admin';
 import { Bookmarks } from './pages/Bookmarks';
+import { Detections } from './pages/Detections';
 import { Events } from './pages/Events';
 import { Health } from './pages/Health';
 import { Investigations } from './pages/Investigations';
@@ -111,6 +112,7 @@ function Shell() {
           <NavLink to="/live">Live</NavLink>
           {can('video.playback') ? <NavLink to="/playback">Playback</NavLink> : null}
           {can('events.view') ? <NavLink to="/events">Events</NavLink> : null}
+          {can('analytics.view') ? <NavLink to="/detections">Detections</NavLink> : null}
           {can('bookmarks.view') ? <NavLink to="/bookmarks">Bookmarks</NavLink> : null}
           {can('investigations.view') ? <NavLink to="/investigations">Investigations</NavLink> : null}
           {can('camera.manage') || can('users.manage') || can('roles.manage') || can('system.manage') || can('audit.view')
@@ -155,6 +157,7 @@ function Shell() {
         <Route path="/live" element={<LiveWall />} />
         <Route path="/playback" element={<Playback />} />
         <Route path="/events" element={<Events />} />
+        <Route path="/detections" element={<Detections />} />
         <Route path="/bookmarks" element={<Bookmarks />} />
         <Route path="/investigations" element={<Investigations />} />
         <Route path="/admin" element={<Admin />} />

@@ -10,8 +10,8 @@ export interface Track {
   frames: number;
   bbox: BoundingBox;
   bestConfidence: number;
-  /** Per-position character votes, weighted by confidence. Plates only. */
-  votes: Array<Map<string, number>>;
+  /** Every reading this track produced, weighted by confidence. Plates only. */
+  readings: Array<{ text: string; confidence: number }>;
   /** The strongest embedding seen on this track. Faces only. */
   embedding: Float32Array | null;
   embeddingQuality: number;
@@ -29,42 +29,79 @@ export function iou(a: BoundingBox, b: BoundingBox): number {
 }
 
 /**
- * Accumulate a per-character vote for a plate reading.
+ * Record one frame's reading.
  *
  * One frame of OCR is a guess; a car crossing the view gives ten or twenty.
- * Voting position by position, weighted by the confidence of each read, is what
- * turns those guesses into one answer — and it is why a single frame misreading
- * O for 0 does not decide the result.
+ * Keeping every reading, rather than folding each into per-position tallies as
+ * it arrives, is what lets the tally below survive a frame where the recogniser
+ * invented or swallowed a character — which shifts every position after it and
+ * would otherwise poison a positional vote.
  */
 export function addVote(track: Track, text: string, confidence: number): void {
-  for (let i = 0; i < text.length; i += 1) {
-    const character = text[i]!;
-    while (track.votes.length <= i) track.votes.push(new Map());
-    const slot = track.votes[i]!;
-    slot.set(character, (slot.get(character) ?? 0) + confidence);
-  }
+  track.readings.push({ text, confidence });
 }
 
+/**
+ * Decide the plate.
+ *
+ * First by whole string, weighted by confidence, so a misread of the wrong
+ * length simply loses. Then position by position among the readings that agree
+ * on the length, which recovers the common case of one frame differing by a
+ * single character.
+ */
 export function tally(track: Track): { text: string; agreement: number } {
-  let text = '';
+  if (track.readings.length === 0) return { text: '', agreement: 0 };
+
+  const byString = new Map<string, number>();
   let total = 0;
-  let winning = 0;
-  for (const slot of track.votes) {
-    let best = '';
-    let bestScore = 0;
+  for (const reading of track.readings) {
+    byString.set(reading.text, (byString.get(reading.text) ?? 0) + reading.confidence);
+    total += reading.confidence;
+  }
+
+  let winner = '';
+  let winnerWeight = 0;
+  for (const [text, weight] of byString) {
+    if (weight > winnerWeight) {
+      winnerWeight = weight;
+      winner = text;
+    }
+  }
+
+  const sameLength = track.readings.filter((reading) => reading.text.length === winner.length);
+  const positional: string[] = [];
+  let positionalWeight = 0;
+  let positionalTotal = 0;
+
+  for (let i = 0; i < winner.length; i += 1) {
+    const slot = new Map<string, number>();
+    for (const reading of sameLength) {
+      const character = reading.text[i]!;
+      slot.set(character, (slot.get(character) ?? 0) + reading.confidence);
+    }
+    let best = winner[i]!;
+    let bestWeight = 0;
     let slotTotal = 0;
-    for (const [character, score] of slot) {
-      slotTotal += score;
-      if (score > bestScore) {
-        bestScore = score;
+    for (const [character, weight] of slot) {
+      slotTotal += weight;
+      if (weight > bestWeight) {
+        bestWeight = weight;
         best = character;
       }
     }
-    text += best;
-    total += slotTotal;
-    winning += bestScore;
+    positional.push(best);
+    positionalWeight += bestWeight;
+    positionalTotal += slotTotal;
   }
-  return { text, agreement: total > 0 ? winning / total : 0 };
+
+  // Agreement is the share of all the weight this track gathered that stands
+  // behind the answer: readings of another length count against it, and so do
+  // readings that differ on a character.
+  const characterAgreement = positionalTotal > 0 ? positionalWeight / positionalTotal : 0;
+  const sameLengthWeight = sameLength.reduce((sum, reading) => sum + reading.confidence, 0);
+  const lengthShare = total > 0 ? sameLengthWeight / total : 0;
+
+  return { text: positional.join(''), agreement: characterAgreement * lengthShare };
 }
 
 /** Find the open track a detection belongs to, if any. */

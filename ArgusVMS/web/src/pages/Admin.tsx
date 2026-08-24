@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
-import type { AlarmRule, AuditEntry, Camera, Role, Tag, User } from '../api/types';
+import type {
+  AlarmRule, AnalyticsStatus, AuditEntry, Camera, CameraAnalytics, Role, Tag, User,
+} from '../api/types';
 import { Confirm, Empty, Field, Modal, StateDot } from '../components/ui';
 import { fullStamp, relative } from '../format';
+import { AnalyticsAdmin } from './AnalyticsAdmin';
 import { useCatalog } from '../store/catalog';
 import { useSession } from '../store/session';
 import { useToasts } from '../store/toasts';
 
-type AdminTab = 'cameras' | 'people' | 'rules' | 'audit';
+type AdminTab = 'cameras' | 'people' | 'analytics' | 'rules' | 'audit';
 
 export function Admin() {
   const can = useSession((state) => state.can);
   const tabs: Array<{ id: AdminTab; label: string; allowed: boolean }> = [
     { id: 'cameras', label: 'Cameras', allowed: can('camera.manage') },
     { id: 'people', label: 'Users & roles', allowed: can('users.manage') || can('roles.manage') },
+    { id: 'analytics', label: 'Analytics', allowed: can('analytics.view') },
     { id: 'rules', label: 'Alarm rules', allowed: can('system.manage') },
     { id: 'audit', label: 'Audit trail', allowed: can('audit.view') },
   ];
@@ -39,6 +43,7 @@ export function Admin() {
 
       {tab === 'cameras' ? <CameraAdmin /> : null}
       {tab === 'people' ? <PeopleAdmin /> : null}
+      {tab === 'analytics' ? <AnalyticsAdmin /> : null}
       {tab === 'rules' ? <RuleAdmin /> : null}
       {tab === 'audit' ? <AuditTrail /> : null}
     </div>
@@ -64,6 +69,7 @@ const BLANK: Partial<Camera> & { password?: string } = {
   motionSensitivity: 55,
   ptzKind: 'none',
   ptzUrl: '',
+  analytics: {},
   tags: [],
 };
 
@@ -96,6 +102,7 @@ function CameraAdmin() {
       motionSensitivity: Number(editing.motionSensitivity),
       ptzKind: editing.ptzKind,
       ptzUrl: editing.ptzUrl,
+      analytics: editing.analytics ?? {},
       tags: editing.tags ?? [],
     };
     try {
@@ -411,6 +418,11 @@ function CameraAdmin() {
             />
             <span>Run motion analytics</span>
           </label>
+
+          <CameraRecognition
+            analytics={editing.analytics ?? {}}
+            onChange={(analytics) => setEditing({ ...editing, analytics })}
+          />
         </Modal>
       ) : null}
 
@@ -965,6 +977,123 @@ function AuditTrail() {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/* ---------------------------- camera recognition -------------------------- */
+
+/**
+ * Recognition settings for one camera. Face recognition is presented with its
+ * consequences attached, and the purpose field is required rather than
+ * optional — the server refuses the change without it.
+ */
+function CameraRecognition(props: {
+  analytics: CameraAnalytics;
+  onChange: (analytics: CameraAnalytics) => void;
+}) {
+  const can = useSession((state) => state.can);
+  const [status, setStatus] = useState<AnalyticsStatus | null>(null);
+
+  useEffect(() => {
+    api.get<AnalyticsStatus>('/api/analytics/status').then(setStatus).catch(() => undefined);
+  }, []);
+
+  if (!can('analytics.view')) return null;
+  const plate = props.analytics.plate ?? { enabled: false };
+  const face = props.analytics.face ?? { enabled: false };
+  const faceAllowedSystemWide = status?.policy.faceEnabled ?? false;
+  const plateReady = status?.engines.find((engine) => engine.id === 'plate')?.ok ?? false;
+  const faceReady = status?.engines.find((engine) => engine.id === 'face')?.ok ?? false;
+
+  return (
+    <div className="panel" style={{ marginTop: 14, background: 'var(--bg-panel-2)' }}>
+      <div className="panel-head"><h2>Recognition</h2></div>
+      <div className="panel-body">
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={plate.enabled}
+            disabled={!plateReady}
+            onChange={(event) => props.onChange({
+              ...props.analytics,
+              plate: { ...plate, enabled: event.target.checked },
+            })}
+          />
+          <span>
+            Read licence plates
+            {!plateReady ? <span className="muted"> — engine unavailable</span> : null}
+          </span>
+        </label>
+
+        {plate.enabled ? (
+          <Field label="Plate format" hint="Choosing the local format lets the reader correct O for 0 and similar.">
+            <select
+              className="select"
+              value={plate.grammar ?? 'free'}
+              onChange={(event) => props.onChange({
+                ...props.analytics,
+                plate: { ...plate, enabled: true, grammar: event.target.value },
+              })}
+            >
+              {(status?.grammars ?? []).map((grammar) => (
+                <option key={grammar.id} value={grammar.id}>{grammar.label}</option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+
+        <label className="checkbox" style={{ marginTop: 10 }}>
+          <input
+            type="checkbox"
+            checked={face.enabled}
+            disabled={!faceAllowedSystemWide || !faceReady || !can('analytics.manage')}
+            onChange={(event) => props.onChange({
+              ...props.analytics,
+              face: { ...face, enabled: event.target.checked },
+            })}
+          />
+          <span>
+            Identify faces against watchlists
+            {!faceAllowedSystemWide
+              ? <span className="muted"> — switched off system-wide</span>
+              : !faceReady ? <span className="muted"> — models not installed</span> : null}
+          </span>
+        </label>
+
+        {face.enabled ? (
+          <>
+            <Field
+              label="Purpose"
+              hint="Required. Why this camera identifies people, and under what authority."
+            >
+              <textarea
+                className="textarea"
+                style={{ minHeight: 52 }}
+                value={face.purpose ?? ''}
+                onChange={(event) => props.onChange({
+                  ...props.analytics,
+                  face: { ...face, enabled: true, purpose: event.target.value },
+                })}
+              />
+            </Field>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={face.storeAllDetections ?? false}
+                onChange={(event) => props.onChange({
+                  ...props.analytics,
+                  face: { ...face, enabled: true, storeAllDetections: event.target.checked },
+                })}
+              />
+              <span>
+                Keep a template for every face seen, not only watchlist matches
+                <span className="muted"> — this records everybody who walks past</span>
+              </span>
+            </label>
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }

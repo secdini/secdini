@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { onServerMessage } from '../api/socket';
 import type { Camera, ExportJob, Investigation, TimelineTrack } from '../api/types';
@@ -27,8 +28,12 @@ export function Playback() {
   const can = useSession((state) => state.can);
   const push = useToasts((state) => state.push);
 
+  const [params, setParams] = useSearchParams();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [playhead, setPlayhead] = useState(() => Date.now() - 60_000);
+  const [playhead, setPlayhead] = useState(() => {
+    const at = Number(params.get('at'));
+    return Number.isFinite(at) && at > 0 ? at : Date.now() - 60_000;
+  });
   const [window_, setWindow] = useState(() => {
     const now = Date.now();
     return { start: now - 30 * 60_000, end: now + 60_000 };
@@ -50,10 +55,21 @@ export function Playback() {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    if (selectedIds.length === 0 && cameras.length > 0) {
-      setSelectedIds([cameras[0]!.id]);
+    if (selectedIds.length > 0 || cameras.length === 0) return;
+    // Arriving from a detection or an event: open that camera at that instant.
+    const requested = params.get('camera');
+    const at = Number(params.get('at'));
+    if (requested && cameras.some((camera) => camera.id === requested)) {
+      setSelectedIds([requested]);
+      if (Number.isFinite(at) && at > 0) {
+        setPlayhead(at);
+        setWindow({ start: at - 5 * 60_000, end: at + 5 * 60_000 });
+      }
+      setParams({}, { replace: true });
+      return;
     }
-  }, [cameras, selectedIds.length]);
+    setSelectedIds([cameras[0]!.id]);
+  }, [cameras, selectedIds.length, params, setParams]);
 
   // Timeline data follows the visible window, throttled while dragging.
   useEffect(() => {

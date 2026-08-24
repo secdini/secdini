@@ -46,6 +46,12 @@ archive index, with a discontinuity marked wherever the camera was down.
 own frames bit-for-bit; the annotated variant re-encodes with an absolute clock
 burnt in. Clips can be collected into an investigation and exported together.
 
+**Recognition.** Two engines ride the same pipeline. The plate reader localises
+plates, rectifies the crop, runs OCR, and votes across the frames of a pass, so
+one vehicle produces one reading rather than twenty guesses. Face recognition
+matches against named watchlists and is off until somebody turns it on. Both
+feed a searchable detection database with crops, and a hit raises an alarm.
+
 **Access.** Users hold a role; a role holds permissions and, optionally, a
 camera scope limited to certain groups. A scoped operator cannot see cameras
 outside their groups anywhere — not in the tree, the event log, the timeline, or
@@ -62,12 +68,14 @@ locked bookmark pins its footage against all three.
 - Node 22.5 or later (the catalogue uses the built-in `node:sqlite`)
 - ffmpeg and ffprobe 6 or later on `PATH`
 - A browser that can decode H.264 — every mainstream one does
+- `tesseract-ocr`, for plate reading
+- For face recognition: `npm run fetch-models --workspace=server`, roughly 7 MB
 
 ```bash
 # Debian/Ubuntu
-sudo apt-get install -y ffmpeg
+sudo apt-get install -y ffmpeg tesseract-ocr
 # macOS
-brew install ffmpeg
+brew install ffmpeg tesseract
 ```
 
 ## Running it
@@ -133,9 +141,79 @@ Everything is environment variables; none are required.
 | `ARGUS_RETENTION_SWEEP_SECONDS` | `300` | How often retention runs |
 | `ARGUS_TOKEN_TTL` | `43200` | Session lifetime, seconds |
 | `ARGUS_ADMIN_PASSWORD` | generated | First-boot administrator password |
-| `ARGUS_DEMO` | — | `1` seeds simulated cameras |
+| `ARGUS_DEMO` | — | `1` seeds simulated cameras, two of them reading plates |
+| `ARGUS_ANALYTICS_FPS` | `2` | Frames per second offered to recognition |
+| `ARGUS_ANALYTICS_WIDTH` | `960` | Width recognition runs at |
+| `ARGUS_ANALYTICS_ALWAYS` | — | `1` analyses continuously instead of only during motion |
+| `ARGUS_MODEL_DIR` | `<data>/models` | Face recognition weights |
 | `ARGUS_FFMPEG` / `ARGUS_FFPROBE` | `ffmpeg` / `ffprobe` | Binary locations |
 | `ARGUS_JWT_SECRET` | generated | Overrides the persisted secret |
+
+## Plate reading
+
+Enable it per camera under **Admin → Cameras → Recognition**, and set the local
+plate format if you know it.
+
+The reader works without a model file. Characters on a plate are a dense run of
+vertical edges packed into a short wide box, and that signature survives at
+resolutions where the characters themselves are barely legible — so candidates
+are found by smearing the horizontal gradient sideways and filtering the blobs
+on plate geometry. Each candidate is enlarged, normalised and passed to
+Tesseract with the character set restricted.
+
+Two things then turn readings into an answer. The **format grammar** knows that
+position four of a `AAADDDD` plate cannot be a letter, so it corrects the
+confusions OCR reliably makes — `O` for `0`, `I` for `1`, `B` for `8` — and
+counts anything else against the reading's confidence. **Voting across the pass**
+takes every frame the plate was visible in, picks the reading with the most
+confidence-weighted support, and then settles individual characters among the
+readings that agree on the length. A single frame that invents a character
+cannot decide the plate.
+
+Measured on synthetic scenes here: correct on 8 of 9 renderings down to a 90 px
+plate under blur and sensor noise, at about 150 ms a frame. Real plates at an
+angle, at night, or behind a dirty lens are harder than anything in that set —
+a trained detector earns its keep there, and the engine interface is where one
+would go.
+
+## Face recognition
+
+Face recognition identifies people. It is **off until switched on**, and the
+switch is deliberately not casual:
+
+1. An administrator turns it on system-wide under **Admin → Analytics**, and the
+   change is recorded in the audit trail against their account.
+2. Each camera must be enabled separately, with a stated purpose — the server
+   refuses the change without one.
+3. A face watchlist needs a purpose of its own, and every enrolment needs an
+   authority reference (a consent record, a case number, a policy) and an expiry
+   date, which retention then enforces by deleting the template.
+
+By default a face that matches nothing is never stored, so people who are not on
+a list leave no biometric record behind. A camera can be set to keep a template
+for everyone it sees, which is a much larger commitment and is labelled as one.
+
+A match is a **candidate**, never an identification. It is shown with its score,
+it says "possible match", and it stays a candidate until a person confirms or
+rejects it. Confirmations, rejections, enrolments and searches are all audited.
+
+Seeing video, searching plates and identifying people are three separate
+permissions. The built-in Operator role holds the first two and not the third.
+
+**What this does not do for you.** Face recognition is regulated very
+differently depending on where the cameras are: notice and a lawful basis are
+commonly required, consent sometimes is, and some jurisdictions restrict or
+prohibit it outright in publicly accessible spaces. Nothing here checks any of
+that. The switch, the purpose fields, the expiry dates and the audit trail exist
+so that the answers are recorded and enforceable — not so that they can be
+skipped.
+
+**Performance.** Detection and embedding run on the CPU through face-api.js,
+which measured about 2.2 seconds a frame on four cores here. That is fine for a
+door with motion gating and far too slow for a busy forecourt; a real deployment
+wants a GPU or a native ONNX runtime. Its accuracy is unverified in this
+repository — there were no real faces to test against, and none were collected
+to create some.
 
 ## How the pieces fit
 
@@ -156,6 +234,13 @@ crash costs at most one segment and playback survives a lost database.
 touches the video. The same trick makes export cheap: concatenate the segments,
 trim the ends, copy the streams.
 
+**Recognition follows motion, and never blocks video.** ffmpeg writes analytics
+frames to a fifth output on file descriptor 3, which the server drains
+continuously — a pipe left to fill would block ffmpeg's write and stall the
+camera's live and recording outputs with it. Only the newest frame is kept, and
+a single worker takes cameras round-robin, so a busy scene cannot crowd out the
+others and a queue that cannot keep up simply misses frames.
+
 **Camera scope is enforced server-side.** The tree, events, timeline, playlists,
 segments, frames and exports each check the caller's scope. Hiding a camera in
 the UI is a convenience; the API is where it is actually denied.
@@ -170,6 +255,8 @@ ArgusVMS/
 │   │   ├── db/         schema, access helpers, first-boot bootstrap
 │   │   ├── domain/     cameras, users, events, bookmarks, segment index
 │   │   ├── events/     internal bus and the alarm rule engine
+│   │   ├── analytics/  dispatcher, tracks and voting, plate reader, face
+│   │   │               engine, retention and biometric policy
 │   │   ├── media/      ffmpeg supervision, motion, recorder, playlists,
 │   │   │               exporter, PTZ
 │   │   ├── routes/     the REST surface
@@ -205,9 +292,15 @@ POST /api/investigations/:id/export      GET  /api/system/health
 
 - **Recording is only as reliable as the disk.** There is no failover recorder
   and no RAID awareness; the quota sweeper is what stops a full volume.
-- **Analytics are motion, not classification.** The detector says *something
-  moved*, not *a person*. Wind in a tree fires it; tuning is per-camera
-  sensitivity and nothing more.
+- **Motion detection is motion, not classification.** It says *something moved*,
+  not *a person*. Wind in a tree fires it; tuning is per-camera sensitivity and
+  nothing more.
+- **Plate localisation is classical, not learned.** It handles plates roughly
+  square-on to the camera. Steep angles, night glare and cluttered frames are
+  where a trained detector would be substantially better.
+- **Face recognition is CPU-bound and unvalidated here.** See above: seconds per
+  frame without a GPU, and no accuracy figures, because measuring them honestly
+  needs real faces.
 - **PTZ presets are stored positions, not device presets.** Argus recalls a
   preset by driving the head, so a camera's own preset table is untouched.
 - **One node.** No clustering, no federation across sites, no failover between

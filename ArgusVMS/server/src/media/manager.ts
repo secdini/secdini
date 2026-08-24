@@ -115,6 +115,7 @@ class StreamManager {
         cameraId: stream.cameraId,
         config: stream.analyticsConfig,
         motionActive: stream.motionLevelActive,
+        frames: stream.frameStats,
         take: () => stream.takeFrame(),
       }));
   }

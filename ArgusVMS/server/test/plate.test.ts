@@ -8,7 +8,7 @@ function emptyTrack(overrides: Partial<Track> = {}): Track {
     id: 't', cameraId: 'cam', class: 'plate', objectId: 'o',
     startedAt: 0, lastSeenAt: 0, frames: 0,
     bbox: { x: 0.1, y: 0.1, w: 0.2, h: 0.1 },
-    bestConfidence: 0, votes: [], embedding: null, embeddingQuality: 0, matched: false,
+    bestConfidence: 0, readings: [], embedding: null, embeddingQuality: 0, matched: false,
     ...overrides,
   };
 }
@@ -81,6 +81,26 @@ describe('temporal voting', () => {
     const voted = tally(track);
     assert.equal(voted.text.length, 4);
     assert.ok(voted.agreement <= 0.5, `agreement was ${voted.agreement}`);
+  });
+
+  test('a frame that invented an extra character does not shift the result', () => {
+    // The failure positional voting alone cannot survive: one reading a
+    // character longer moves every position after the insertion.
+    const track = emptyTrack();
+    addVote(track, '8XYZ091', 0.8);
+    addVote(track, '8XYZ091', 0.75);
+    addVote(track, '8XYZO091', 0.5);
+    addVote(track, '8XYZ091', 0.7);
+    const voted = tally(track);
+    assert.equal(voted.text, '8XYZ091');
+  });
+
+  test('a lone reading of a different length loses to the majority length', () => {
+    const track = emptyTrack();
+    addVote(track, 'ABC1234', 0.6);
+    addVote(track, 'ABC1234', 0.6);
+    addVote(track, 'BC1234', 0.9);
+    assert.equal(tally(track).text, 'ABC1234');
   });
 
   test('votes are weighted, so one clear frame beats several poor ones', () => {

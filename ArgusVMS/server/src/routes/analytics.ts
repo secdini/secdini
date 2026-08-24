@@ -10,7 +10,7 @@ import {
   normalisePlate, purgeExpiredObjects, reviewHit, updateWatchlist,
 } from '../domain/analytics.js';
 import { recordAudit } from '../domain/users.js';
-import { engineStatus } from '../analytics/dispatcher.js';
+import { analyticsActivity, engineStatus } from '../analytics/dispatcher.js';
 import { GRAMMARS } from '../analytics/plate/grammar.js';
 import { readPolicy, writePolicy } from '../analytics/policy.js';
 import { bus } from '../events/bus.js';
@@ -29,6 +29,7 @@ analyticsRouter.get('/status', requirePermission('analytics.view'), handle(async
     engines: engineStatus(),
     grammars: GRAMMARS,
     policy,
+    activity: analyticsActivity(),
   });
 }));
 

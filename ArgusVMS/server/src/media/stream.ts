@@ -62,6 +62,11 @@ export class CameraStream {
     return this.frameTap.take();
   }
 
+  /** How many analytics frames arrived, and how many went unlooked-at. */
+  get frameStats(): { captured: number; dropped: number; waiting: boolean } {
+    return { ...this.frameTap.stats, waiting: this.frameTap.peek() !== null };
+  }
+
   get cameraId(): string {
     return this.camera.id;
   }
