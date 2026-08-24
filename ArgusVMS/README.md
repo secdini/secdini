@@ -1,0 +1,218 @@
+# Argus VMS
+
+A video management system for IP cameras: live wall, continuous recording,
+motion analytics, timeline playback, evidence export, and role-based access —
+the working parts of a commercial VMS in a stack you can read end to end.
+
+It runs on ffmpeg and a single Node process. There is no agent to install on
+the cameras, no cloud account, and no per-channel licence.
+
+```
+                      ┌───────────── one ffmpeg process per camera ─────────────┐
+  RTSP camera ──────▶ │  decode ──┬──▶ live HLS          (2 s segments)         │ ──▶ browser
+  (or a simulated     │           ├──▶ archive segments  (MPEG-TS, UTC-named)   │ ──▶ disk
+   source, for demos) │           ├──▶ rolling JPEG      (camera tree, thumbs)  │
+                      │           └──▶ 64×48 grey frames (motion analytics)     │ ──▶ events
+                      └────────────────────────────────────────────────────────┘
+```
+
+---
+
+## What it does
+
+**Live.** Drag cameras from the tree onto a wall — 1, 4, 9, 16, or hero
+layouts. Each tile shows stream state, a recording badge, a motion meter and,
+for PTZ devices, a press-and-hold pan/tilt/zoom pad with presets. Layouts save
+per user or shared with everyone.
+
+**Recording.** Every enabled camera records continuously to timestamped MPEG-TS
+segments. Motion-mode cameras record continuously too, then discard the quiet
+stretches after a grace period — which is what gives their events pre-roll
+instead of starting the clip once the subject is already mid-frame.
+
+**Analytics.** ffmpeg hands the server a 64×48 greyscale copy of each stream at
+4 fps. A frame-difference detector opens an event when enough of the grid
+changes for long enough, and closes it after a quiet cooldown, so a subject who
+briefly turns away doesn't get split into two records. A change across almost
+the whole frame is the lights coming on, not a person: the detector rebaselines
+instead of firing.
+
+**Playback.** Scrub a timeline showing recorded blocks, events and bookmarks for
+up to four cameras at once. Hovering the strip decodes the frame under the
+cursor. Recorded video is served as a synthetic VOD playlist stitched from the
+archive index, with a discontinuity marked wherever the camera was down.
+
+**Evidence.** Shift-drag a range to export it. Stream copy keeps the camera's
+own frames bit-for-bit; the annotated variant re-encodes with an absolute clock
+burnt in. Clips can be collected into an investigation and exported together.
+
+**Access.** Users hold a role; a role holds permissions and, optionally, a
+camera scope limited to certain groups. A scoped operator cannot see cameras
+outside their groups anywhere — not in the tree, the event log, the timeline, or
+the media endpoints. Every consequential action lands in an audit trail.
+
+**Retention.** Three levers, applied in order: per-camera age, motion-window
+pruning, and a global storage ceiling that drops the oldest footage first. A
+locked bookmark pins its footage against all three.
+
+---
+
+## Requirements
+
+- Node 22.5 or later (the catalogue uses the built-in `node:sqlite`)
+- ffmpeg and ffprobe 6 or later on `PATH`
+- A browser that can decode H.264 — every mainstream one does
+
+```bash
+# Debian/Ubuntu
+sudo apt-get install -y ffmpeg
+# macOS
+brew install ffmpeg
+```
+
+## Running it
+
+```bash
+npm install
+npm run build
+
+# Six simulated cameras, so there is something to look at without hardware
+ARGUS_DEMO=1 npm start
+```
+
+The server prints a generated administrator password on first boot — it is
+shown once. Open <http://localhost:4300> and sign in.
+
+Simulated cameras are synthesised and encoded from scratch, so they cost far
+more CPU than real ones: a real H.264 camera is copied, not re-encoded.
+
+For development, run the two halves separately:
+
+```bash
+npm run dev --workspace=server     # API + media on :4300
+npm run dev --workspace=web        # Vite dev server on :5273, proxying /api
+```
+
+```bash
+npm test          # motion detector, playlists, retention, auth
+npm run typecheck # both workspaces
+```
+
+## Adding a real camera
+
+**Admin → Cameras → Add camera.** For most devices the only things that matter
+are the RTSP URL and the credentials:
+
+```
+rtsp://192.168.1.64:554/Streaming/Channels/101      Hikvision
+rtsp://192.168.1.64:554/cam/realmonitor?channel=1&subtype=0   Dahua
+rtsp://192.168.1.64/axis-media/media.amp            Axis
+```
+
+Leave **Re-encode** off unless the camera's codec will not play — the pipeline
+copies the camera's stream untouched, which is why a dozen cameras cost almost
+no CPU. Turn it on for MJPEG or H.265 sources that browsers cannot decode.
+
+For PTZ, choose ONVIF and give the device's PTZ service URL
+(`http://<camera>/onvif/PTZ`). Argus talks ONVIF Profile S continuous-move with
+a WS-Security digest, using the camera's own credentials. **Simulated** PTZ
+moves a virtual head, which is what the demo cameras use.
+
+## Configuration
+
+Everything is environment variables; none are required.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `ARGUS_PORT` | `4300` | HTTP + WebSocket port |
+| `ARGUS_DATA_DIR` | `./data` | Catalogue, media, exports |
+| `ARGUS_SEGMENT_SECONDS` | `15` | Archive segment length |
+| `ARGUS_LIVE_SEGMENT_SECONDS` | `2` | Live HLS segment length |
+| `ARGUS_MOTION_FPS` | `4` | Analytics frame rate |
+| `ARGUS_STORAGE_QUOTA_GB` | `20` | Ceiling for recorded video |
+| `ARGUS_RETENTION_SWEEP_SECONDS` | `300` | How often retention runs |
+| `ARGUS_TOKEN_TTL` | `43200` | Session lifetime, seconds |
+| `ARGUS_ADMIN_PASSWORD` | generated | First-boot administrator password |
+| `ARGUS_DEMO` | — | `1` seeds simulated cameras |
+| `ARGUS_FFMPEG` / `ARGUS_FFPROBE` | `ffmpeg` / `ffprobe` | Binary locations |
+| `ARGUS_JWT_SECRET` | generated | Overrides the persisted secret |
+
+## How the pieces fit
+
+**One process per camera, four sinks.** Decoding a stream is the expensive
+part, so it happens once. The same decode feeds live HLS, the archive, the
+snapshot used by the tree, and the analytics tap. Cameras whose codec already
+suits the browser are copied rather than re-encoded, so the CPU cost is
+dominated by the analytics scale-down.
+
+**The archive is files, the database is an index.** ffmpeg names each segment
+with a UTC timestamp; a poller indexes files once a newer one exists, which is
+the point at which the previous one is complete. Nothing rewrites video, so a
+crash costs at most one segment and playback survives a lost database.
+
+**Playback is a playlist, not a transcode.** Asking for a range builds an
+`.m3u8` over the segments that overlap it, with real durations and
+`EXT-X-PROGRAM-DATE-TIME` anchors. The browser seeks inside it; the server never
+touches the video. The same trick makes export cheap: concatenate the segments,
+trim the ends, copy the streams.
+
+**Camera scope is enforced server-side.** The tree, events, timeline, playlists,
+segments, frames and exports each check the caller's scope. Hiding a camera in
+the UI is a convenience; the API is where it is actually denied.
+
+## Layout
+
+```
+ArgusVMS/
+├── server/
+│   ├── src/
+│   │   ├── auth/       passwords, JWTs, permissions, request guards
+│   │   ├── db/         schema, access helpers, first-boot bootstrap
+│   │   ├── domain/     cameras, users, events, bookmarks, segment index
+│   │   ├── events/     internal bus and the alarm rule engine
+│   │   ├── media/      ffmpeg supervision, motion, recorder, playlists,
+│   │   │               exporter, PTZ
+│   │   ├── routes/     the REST surface
+│   │   └── ws/         WebSocket fan-out, filtered by permission and scope
+│   └── test/           motion detector, playlists, retention, auth
+└── web/
+    └── src/
+        ├── components/ video tile, camera tree, canvas timeline, PTZ pad
+        ├── pages/      live, playback, events, bookmarks, investigations,
+        │               admin, health
+        └── store/      session, catalogue, toasts
+```
+
+## Interfaces
+
+REST under `/api`, and a WebSocket at `/ws` carrying camera state, new and
+updated events, motion levels for the cameras a client is watching, and export
+progress. Media elements cannot set an `Authorization` header on the requests a
+playlist triggers, so media endpoints also accept the token as `?t=`; every
+segment URI in a playlist is stamped with it.
+
+```
+POST /api/auth/login                     GET  /api/timeline?cameraIds&from&to
+GET  /api/cameras                        GET  /api/media/live/:id/index.m3u8
+POST /api/cameras/:id/ptz/move           GET  /api/media/playback/:id/index.m3u8?from&to
+GET  /api/events?types&severities        GET  /api/media/frame/:id.jpg?at=
+POST /api/events/:id/ack                 POST /api/exports
+GET  /api/bookmarks                      GET  /api/media/exports/:id/download
+POST /api/investigations/:id/export      GET  /api/system/health
+```
+
+## Known limits
+
+- **Recording is only as reliable as the disk.** There is no failover recorder
+  and no RAID awareness; the quota sweeper is what stops a full volume.
+- **Analytics are motion, not classification.** The detector says *something
+  moved*, not *a person*. Wind in a tree fires it; tuning is per-camera
+  sensitivity and nothing more.
+- **PTZ presets are stored positions, not device presets.** Argus recalls a
+  preset by driving the head, so a camera's own preset table is untouched.
+- **One node.** No clustering, no federation across sites, no failover between
+  servers.
+- **ONVIF is PTZ only.** Cameras are added by URL rather than discovered, and
+  device event streams are not consumed.
+- **Audio is recorded but not played back in the UI.** Tiles are muted; the
+  track is in the archive and in exports.

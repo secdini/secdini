@@ -28,3 +28,6 @@ dist/
 data/
 *.log
 .env
+
+# TypeScript build info
+*.tsbuildinfo
