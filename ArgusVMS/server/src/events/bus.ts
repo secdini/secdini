@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { WatchlistHit } from '../domain/analytics.js';
+import type { Mission } from '../domain/drones.js';
 import type { CameraState, ExportJob, VmsEvent } from '../domain/types.js';
 
 export interface BusMessages {
@@ -13,6 +14,11 @@ export interface BusMessages {
   'object.detected': { cameraId: string; objectId: string; class: string; text: string; at: number };
   'watchlist.hit': WatchlistHit;
   'storage.pressure': { usedBytes: number; quotaBytes: number };
+  'drone.mission': Mission;
+  'drone.telemetry': {
+    droneId: string; state: string; batteryPercent: number; latitude: number;
+    longitude: number; altitudeM: number; headingDeg: number; at: number;
+  };
 }
 
 type Handler<K extends keyof BusMessages> = (payload: BusMessages[K]) => void;

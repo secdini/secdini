@@ -31,6 +31,8 @@ export interface Camera {
   state: CameraState;
   stateChangedAt: number | null;
   lastError: string;
+  latitude: number;
+  longitude: number;
   analytics: CameraAnalyticsConfig;
   tags: string[];
   createdAt: number;
@@ -58,6 +60,8 @@ export interface CameraRow {
   state: string;
   state_changed_at: number | null;
   last_error: string;
+  latitude: number;
+  longitude: number;
   analytics: string;
   created_at: number;
   updated_at: number;

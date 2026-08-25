@@ -31,6 +31,8 @@ const REQUIRED: Partial<Record<keyof BusMessages, Permission>> = {
   'motion.level': 'camera.view',
   'object.detected': 'analytics.view',
   'watchlist.hit': 'analytics.view',
+  'drone.mission': 'drone.view',
+  'drone.telemetry': 'drone.view',
   'storage.pressure': 'system.manage',
 };
 

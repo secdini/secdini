@@ -6,11 +6,12 @@ import type {
 import { Confirm, Empty, Field, Modal, StateDot } from '../components/ui';
 import { fullStamp, relative } from '../format';
 import { AnalyticsAdmin } from './AnalyticsAdmin';
+import { FleetAdmin } from './FleetAdmin';
 import { useCatalog } from '../store/catalog';
 import { useSession } from '../store/session';
 import { useToasts } from '../store/toasts';
 
-type AdminTab = 'cameras' | 'people' | 'analytics' | 'rules' | 'audit';
+type AdminTab = 'cameras' | 'people' | 'analytics' | 'fleet' | 'rules' | 'audit';
 
 export function Admin() {
   const can = useSession((state) => state.can);
@@ -18,6 +19,7 @@ export function Admin() {
     { id: 'cameras', label: 'Cameras', allowed: can('camera.manage') },
     { id: 'people', label: 'Users & roles', allowed: can('users.manage') || can('roles.manage') },
     { id: 'analytics', label: 'Analytics', allowed: can('analytics.view') },
+    { id: 'fleet', label: 'Gates & aircraft', allowed: can('access.view') || can('drone.view') },
     { id: 'rules', label: 'Alarm rules', allowed: can('system.manage') },
     { id: 'audit', label: 'Audit trail', allowed: can('audit.view') },
   ];
@@ -44,6 +46,7 @@ export function Admin() {
       {tab === 'cameras' ? <CameraAdmin /> : null}
       {tab === 'people' ? <PeopleAdmin /> : null}
       {tab === 'analytics' ? <AnalyticsAdmin /> : null}
+      {tab === 'fleet' ? <FleetAdmin /> : null}
       {tab === 'rules' ? <RuleAdmin /> : null}
       {tab === 'audit' ? <AuditTrail /> : null}
     </div>

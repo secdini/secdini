@@ -52,6 +52,11 @@ one vehicle produces one reading rather than twenty guesses. Face recognition
 matches against named watchlists and is off until somebody turns it on. Both
 feed a searchable detection database with crops, and a hit raises an alarm.
 
+**Gates and aerial dispatch.** A gate pairs a camera with the tag reader on the
+same barrier. A plate read with no valid tag beside it is a breach, and a breach
+can *propose* a flight — which a person then authorises, or does not. See
+[Aerial dispatch](#aerial-dispatch).
+
 **Access.** Users hold a role; a role holds permissions and, optionally, a
 camera scope limited to certain groups. A scoped operator cannot see cameras
 outside their groups anywhere — not in the tree, the event log, the timeline, or
@@ -258,6 +263,75 @@ wants a GPU or a native ONNX runtime. Its accuracy is unverified in this
 repository — there were no real faces to test against, and none were collected
 to create some.
 
+## Aerial dispatch
+
+The first use this was built for: a vehicle passes the gate where the tag
+readers are, no valid credential is presented, and somebody wants eyes on it.
+
+**Detecting the breach.** A gate ties a camera to a position and a tag window.
+The plate reader says a vehicle went through; the access control system posts
+what its reader saw to `POST /api/access/reads`. A plate read with a valid tag
+inside the window is an ordinary entry. One without is a `gate.breach` alarm.
+The window is per gate, because a slow barrier and a fast-read lane need
+different tolerances.
+
+**Proposing a flight.** A breach raises a *proposal*: an aircraft, a target, a
+reason, and the preflight checks, put in front of an operator with a countdown.
+It lapses on its own if nobody takes it. The same vehicle passing the same gate
+again does not raise a second one — it is the same decision.
+
+**Authorising it.** Somebody holding `drone.launch` authorises, and must state
+an authority: pilot in command, waiver, or operations log reference. Their name
+and that reference are recorded against the flight. The preflight gates are
+re-run at that moment, because an operator may have sat on the proposal long
+enough for the answer to change.
+
+**Flying it.** The aircraft climbs, transits, and holds station over the target.
+While it is airborne, every tick re-checks whether it must break off: battery
+against the cost of the return leg, position against the geofence, altitude
+against the ceiling, elapsed time against the mission limit, and the command
+link. Any one of them turns it for home. Recall is one click, available to
+anyone with `drone.control`, with no confirmation step in the way.
+
+**Following.** If the same plate is read again on another camera that has a
+position, the mission is retasked there — bounded by the geofence, and by a cap
+of eight retasks so a subject bouncing between two cameras cannot fly the
+aircraft indefinitely. This is pursuit *by the camera network*, not onboard
+vision tracking: the aircraft is sent to where a fixed camera last saw the
+vehicle. It is worth being clear about that difference.
+
+### What this deliberately does not do
+
+There is no setting that launches an aircraft without a person authorising it.
+In most jurisdictions a flight needs a remote pilot in command who is
+answerable for it, and beyond-visual-line-of-sight operation needs specific
+authorisation — a Part 107 waiver in the United States, a SORA-assessed
+Specific-category authorisation in the EU, CAA equivalents in the UK. Remote ID
+applies in both the US and EU. A system that launched on an alarm with nobody
+accountable would not be one an operator could lawfully run, so the automation
+stops at proposing.
+
+The safety gates are honest software, not an airworthiness case. They will
+refuse a flight the limits do not allow; they cannot make an aircraft safe.
+
+### Aircraft support
+
+Only the **simulator** is built in. It exists so the dispatch logic, the safety
+gates and the operator screens can be exercised and tested without an airframe —
+the same reason the camera pipeline has simulated sources. It climbs and
+descends at fixed rates, cruises at its configured speed, drains a battery in
+proportion to flying time, and recharges on the pad.
+
+Real aircraft implement `DroneAdapter` (`server/src/drones/adapter.ts`), which is
+six calls wide and maps onto MAVLink directly: `launch` is ARM plus
+`MAV_CMD_NAV_TAKEOFF`, `goto` is `MAV_CMD_DO_REPOSITION`, `returnHome` is
+`MAV_CMD_NAV_RETURN_TO_LAUNCH`, and telemetry comes from `GLOBAL_POSITION_INT`,
+`BATTERY_STATUS` and `HEARTBEAT`. A DJI Dock implementation maps the same calls
+onto its cloud API. Nothing here has been flown against real hardware.
+
+A drone that streams RTSP is also just a camera to Argus: add it as one and it
+records, plays back and runs analytics like any other.
+
 ## How the pieces fit
 
 **One process per camera, four sinks.** Decoding a stream is the expensive
@@ -298,8 +372,11 @@ ArgusVMS/
 │   │   ├── db/         schema, access helpers, first-boot bootstrap
 │   │   ├── domain/     cameras, users, events, bookmarks, segment index
 │   │   ├── events/     internal bus and the alarm rule engine
+│   │   ├── access/     gate breach correlation
 │   │   ├── analytics/  dispatcher, tracks and voting, plate reader, face
 │   │   │               engine, retention and biometric policy
+│   │   ├── drones/     adapter contract, simulator, safety gates, mission
+│   │   │               engine and dispatch rules
 │   │   ├── media/      ffmpeg supervision, motion, recorder, playlists,
 │   │   │               exporter, PTZ
 │   │   ├── routes/     the REST surface
@@ -329,6 +406,9 @@ GET  /api/events?types&severities        GET  /api/media/frame/:id.jpg?at=
 POST /api/events/:id/ack                 POST /api/exports
 GET  /api/bookmarks                      GET  /api/media/exports/:id/download
 POST /api/investigations/:id/export      GET  /api/system/health
+POST /api/access/reads                   GET  /api/drones
+POST /api/drones/proposals               POST /api/drones/proposals/:id/authorise
+POST /api/drones/missions/:id/abort      GET  /api/drones/missions/:id
 ```
 
 ## Known limits
@@ -345,6 +425,13 @@ POST /api/investigations/:id/export      GET  /api/system/health
 - **Face recognition is CPU-bound and unvalidated here.** See above: seconds per
   frame without a GPU, and no accuracy figures, because measuring them honestly
   needs real faces.
+- **No aircraft has ever flown this.** The mission engine, the safety gates and
+  the screens are exercised against a simulator only. A real airframe needs a
+  `DroneAdapter`, and everything about the flight envelope needs checking
+  against the aircraft rather than against the model.
+- **Pursuit is by camera network, not onboard tracking.** The aircraft is sent
+  to where a fixed camera last saw the vehicle. Between cameras it knows
+  nothing.
 - **PTZ presets are stored positions, not device presets.** Argus recalls a
   preset by driving the head, so a camera's own preset table is untouched.
 - **One node.** No clustering, no federation across sites, no failover between

@@ -13,7 +13,12 @@ import { startRuleEngine } from './events/rules.js';
 import { reconcileExportsOnBoot } from './media/exporter.js';
 import { streamManager } from './media/manager.js';
 import { startRecorder, stopRecorder } from './media/recorder.js';
+import { startBreachDetection } from './access/breach.js';
+import { startDispatch } from './drones/dispatch.js';
+import { droneManager } from './drones/manager.js';
+import { accessRouter } from './routes/access.js';
 import { analyticsRouter } from './routes/analytics.js';
+import { droneRouter } from './routes/drones.js';
 import { authRouter } from './routes/auth.js';
 import { cameraRouter, tagRouter } from './routes/cameras.js';
 import { eventRouter } from './routes/events.js';
@@ -61,6 +66,8 @@ app.use('/api/roles', roleRouter);
 app.use('/api/layouts', layoutRouter);
 app.use('/api/system', systemRouter);
 app.use('/api/analytics', analyticsRouter);
+app.use('/api/access', accessRouter);
+app.use('/api/drones', droneRouter);
 
 // The built client, when there is one: a single origin in production.
 const webDist = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../web/dist');
@@ -95,6 +102,9 @@ server.listen(config.port, config.host, () => {
   startRecorder();
   startRuleEngine();
   void startAnalytics();
+  startBreachDetection();
+  startDispatch();
+  void droneManager.start();
 });
 
 let shuttingDown = false;
@@ -104,6 +114,7 @@ function shutdown(signal: string): void {
   log.info(`${signal} received, shutting down`);
   stopRecorder();
   stopAnalytics();
+  droneManager.stop();
   streamManager.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();

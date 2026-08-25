@@ -2,7 +2,19 @@ import { randomBytes } from 'node:crypto';
 import { all, get, run } from './index.js';
 import { createWatchlist, createEntry } from '../domain/analytics.js';
 import { createCamera, createTag, listTags } from '../domain/cameras.js';
+import { createDrone } from '../domain/drones.js';
+import { createGate, createTag as registerAccessTag } from '../domain/gates.js';
+import { destination } from '../util/geo.js';
 import { DAY } from '../util/time.js';
+
+/**
+ * A fictional site, laid out around one origin so the map has something to
+ * draw. Every position below is an offset from it in metres and bearing, which
+ * keeps the layout readable and lets the whole site be moved by editing one
+ * pair of numbers.
+ */
+const SITE_ORIGIN = { latitude: 51.4800, longitude: -0.6100 };
+const at = (bearing: number, metres: number) => destination(SITE_ORIGIN, bearing, metres);
 import { countUsers, createUser, ensureBuiltinRoles, getRoleByName } from '../domain/users.js';
 import { logger } from '../util/log.js';
 
@@ -62,24 +74,46 @@ export function seedDemo(): void {
     /** Simulated scene descriptor; vehicle scenes carry a readable plate. */
     scene?: string;
     plates?: boolean;
+    /** Bearing and distance from the site origin, for the map. */
+    position?: { bearing: number; metres: number };
   }
 
   const demo: DemoCamera[] = [
-    { name: 'Lobby North', location: 'Building A · Ground', group: 'Building A', ptz: false, mode: 'continuous' },
-    { name: 'Lobby South', location: 'Building A · Ground', group: 'Building A', ptz: true, mode: 'continuous' },
-    { name: 'Loading Bay', location: 'Building A · Rear', group: 'Building A', ptz: true, mode: 'motion' },
-    { name: 'Stairwell 2', location: 'Building B · Level 3', group: 'Building B', ptz: false, mode: 'motion' },
-    { name: 'Server Room', location: 'Building B · Basement', group: 'Building B', ptz: false, mode: 'continuous' },
+    {
+      name: 'Lobby North', location: 'Building A · Ground', group: 'Building A', ptz: false,
+      mode: 'continuous', position: { bearing: 300, metres: 60 },
+    },
+    {
+      name: 'Lobby South', location: 'Building A · Ground', group: 'Building A', ptz: true,
+      mode: 'continuous', position: { bearing: 250, metres: 70 },
+    },
+    {
+      name: 'Loading Bay', location: 'Building A · Rear', group: 'Building A', ptz: true,
+      mode: 'motion', position: { bearing: 210, metres: 95 },
+    },
+    {
+      name: 'Stairwell 2', location: 'Building B · Level 3', group: 'Building B', ptz: false,
+      mode: 'motion', position: { bearing: 20, metres: 80 },
+    },
+    {
+      name: 'Server Room', location: 'Building B · Basement', group: 'Building B', ptz: false,
+      mode: 'continuous', position: { bearing: 45, metres: 90 },
+    },
+    // The same vehicle passes the gate and then the car park, which is what
+    // gives the aircraft somewhere to be retasked to.
+    {
+      name: 'Gate Entry', location: 'Perimeter · Barrier', group: 'Perimeter', ptz: false, mode: 'continuous',
+      scene: 'sim:scene=vehicle&plate=7ABC123', plates: true,
+      position: { bearing: 135, metres: 130 },
+    },
     {
       name: 'Car Park East', location: 'Perimeter', group: 'Perimeter', ptz: true, mode: 'continuous',
       scene: 'sim:scene=vehicle&plate=7ABC123', plates: true,
-    },
-    {
-      name: 'Gate Entry', location: 'Perimeter · Barrier', group: 'Perimeter', ptz: false, mode: 'continuous',
-      scene: 'sim:scene=vehicle&plate=MKX4471', plates: true,
+      position: { bearing: 70, metres: 240 },
     },
   ];
 
+  const cameraIds = new Map<string, string>();
   for (const entry of demo) {
     const camera = createCamera({
       name: entry.name,
@@ -95,8 +129,10 @@ export function seedDemo(): void {
       // Plate reading is on for the forecourt cameras. Face recognition is not
       // switched on anywhere by the seed: it needs a deliberate decision.
       analytics: entry.plates ? { plate: { enabled: true, grammar: 'free' } } : {},
+      ...(entry.position ? at(entry.position.bearing, entry.position.metres) : {}),
       tags: [tagIds.get(entry.group)!],
     });
+    cameraIds.set(entry.name, camera.id);
     log.info(`seeded ${camera.name}${entry.plates ? ' (plate reading on)' : ''}`);
   }
 
@@ -117,6 +153,36 @@ export function seedDemo(): void {
     createdBy: null,
   });
   log.info('seeded plate watchlist "Barred vehicles" with one entry');
+
+  // The gate the tag readers are on, and the aircraft that can be sent to it.
+  const gate = createGate({
+    name: 'Main Gate',
+    cameraId: cameraIds.get('Gate Entry') ?? null,
+    ...at(135, 130),
+    tagWindowSeconds: 20,
+  });
+  registerAccessTag({
+    tagId: 'TAG-4471',
+    label: 'Contractor van — MKX4471',
+    plate: 'MKX4471',
+    expiresAt: Date.now() + 180 * DAY,
+  });
+  log.info(`seeded ${gate.name} with one registered tag`);
+
+  const drone = createDrone({
+    name: 'Patrol 1',
+    adapter: 'simulator',
+    home: SITE_ORIGIN,
+    limits: {
+      maxRangeM: 500,
+      cruiseAltitudeM: 50,
+      cruiseSpeedMs: 15,
+      enduranceSeconds: 1200,
+      reservePercent: 30,
+      maxMissionSeconds: 600,
+    },
+  });
+  log.info(`seeded aircraft ${drone.name} docked at the site origin`);
 }
 
 const invokedDirectly = process.argv[1]?.includes('seed');

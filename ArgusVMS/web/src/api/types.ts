@@ -28,6 +28,8 @@ export interface Camera {
   state: CameraState;
   stateChangedAt: number | null;
   lastError: string;
+  latitude: number;
+  longitude: number;
   analytics: CameraAnalytics;
   tags: string[];
   createdAt: number;
@@ -290,4 +292,130 @@ export interface AnalyticsStatus {
   plateDetectors?: Array<{ id: string; label: string; ok: boolean; detail: string; active: boolean }>;
   grammars: Array<{ id: string; label: string; positions: string }>;
   policy: AnalyticsPolicy;
+}
+
+/* --------------------------- access control and drones -------------------- */
+
+export interface Gate {
+  id: string;
+  name: string;
+  cameraId: string | null;
+  cameraName?: string;
+  latitude: number;
+  longitude: number;
+  tagWindowSeconds: number;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface AccessTag {
+  id: string;
+  tagId: string;
+  label: string;
+  plate: string;
+  active: boolean;
+  expiresAt: number | null;
+  createdAt: number;
+}
+
+export interface TagRead {
+  id: string;
+  gateId: string | null;
+  tagId: string;
+  at: number;
+  valid: boolean;
+  reason: string;
+}
+
+export type DroneState =
+  | 'offline' | 'docked' | 'preflight' | 'launching' | 'enroute'
+  | 'on_station' | 'returning' | 'landing' | 'fault';
+
+export type MissionStatus =
+  | 'proposed' | 'declined' | 'expired' | 'authorised' | 'flying'
+  | 'returning' | 'complete' | 'aborted' | 'failed';
+
+export interface Drone {
+  id: string;
+  name: string;
+  adapter: string;
+  endpoint: string;
+  home: { latitude: number; longitude: number };
+  homeAltitude: number;
+  cameraId: string | null;
+  cameraName?: string;
+  enabled: boolean;
+  limits: {
+    maxRangeM: number;
+    cruiseAltitudeM: number;
+    maxAltitudeM: number;
+    cruiseSpeedMs: number;
+    enduranceSeconds: number;
+    reservePercent: number;
+    maxMissionSeconds: number;
+    curfewStartMinute: number;
+    curfewEndMinute: number;
+  };
+  state: DroneState;
+  batteryPercent: number;
+  position: { latitude: number; longitude: number };
+  altitudeM: number;
+  headingDeg: number;
+  lastContactAt: number | null;
+  lastError: string;
+  activeMissionId?: string | null;
+}
+
+export interface Mission {
+  id: string;
+  droneId: string | null;
+  droneName?: string;
+  status: MissionStatus;
+  reason: string;
+  triggerEventId: string | null;
+  subjectPlate: string;
+  target: { latitude: number; longitude: number };
+  targetLabel: string;
+  proposedAt: number;
+  expiresAt: number;
+  authorisedBy: string | null;
+  authorisedByName?: string | null;
+  authorisedAt: number | null;
+  authority: string;
+  launchedAt: number | null;
+  endedAt: number | null;
+  outcome: string;
+  distanceM: number;
+}
+
+export interface MissionLogEntry {
+  id: number;
+  missionId: string;
+  at: number;
+  kind: string;
+  latitude: number | null;
+  longitude: number | null;
+  altitudeM: number | null;
+  batteryPercent: number | null;
+  detail: string;
+}
+
+export interface SafetyCheck {
+  id: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface DispatchPolicy {
+  enabled: boolean;
+  eventTypes: string[];
+  proposalTtlSeconds: number;
+  pursuitEnabled: boolean;
+  noticeText: string;
+}
+
+export interface DroneOverview {
+  drones: Drone[];
+  proposals: Mission[];
+  policy: DispatchPolicy;
 }

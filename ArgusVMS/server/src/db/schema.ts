@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS cameras (
   state           TEXT NOT NULL DEFAULT 'offline',
   state_changed_at INTEGER,
   last_error      TEXT NOT NULL DEFAULT '',
+  latitude        REAL NOT NULL DEFAULT 0,
+  longitude       REAL NOT NULL DEFAULT 0,
   created_at      INTEGER NOT NULL,
   updated_at      INTEGER NOT NULL
 );
@@ -267,4 +269,112 @@ CREATE TABLE IF NOT EXISTS watchlist_hits (
   event_id     TEXT REFERENCES events(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS watchlist_hits_by_time ON watchlist_hits (at DESC);
+
+/* ------------------------- access control and gates ----------------------- */
+
+CREATE TABLE IF NOT EXISTS gates (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  camera_id   TEXT REFERENCES cameras(id) ON DELETE SET NULL,
+  latitude    REAL NOT NULL DEFAULT 0,
+  longitude   REAL NOT NULL DEFAULT 0,
+  /** Seconds either side of a plate read in which a tag read counts as a match. */
+  tag_window_seconds INTEGER NOT NULL DEFAULT 20,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS access_tags (
+  id         TEXT PRIMARY KEY,
+  tag_id     TEXT NOT NULL UNIQUE,
+  label      TEXT NOT NULL,
+  plate      TEXT NOT NULL DEFAULT '',
+  active     INTEGER NOT NULL DEFAULT 1,
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tag_reads (
+  id       TEXT PRIMARY KEY,
+  gate_id  TEXT REFERENCES gates(id) ON DELETE CASCADE,
+  tag_id   TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  valid    INTEGER NOT NULL DEFAULT 0,
+  reason   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS tag_reads_by_gate ON tag_reads (gate_id, at DESC);
+
+/* --------------------------------- drones --------------------------------- */
+
+CREATE TABLE IF NOT EXISTS drones (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  adapter       TEXT NOT NULL DEFAULT 'simulator',
+  endpoint      TEXT NOT NULL DEFAULT '',
+  /** The dock, which is also the return-to-home point. */
+  home_latitude  REAL NOT NULL DEFAULT 0,
+  home_longitude REAL NOT NULL DEFAULT 0,
+  home_altitude  REAL NOT NULL DEFAULT 0,
+  camera_id     TEXT REFERENCES cameras(id) ON DELETE SET NULL,
+  enabled       INTEGER NOT NULL DEFAULT 1,
+  /** Limits enforced before and during every flight. */
+  max_range_m       REAL NOT NULL DEFAULT 500,
+  cruise_altitude_m REAL NOT NULL DEFAULT 50,
+  max_altitude_m    REAL NOT NULL DEFAULT 120,
+  cruise_speed_ms   REAL NOT NULL DEFAULT 15,
+  endurance_seconds INTEGER NOT NULL DEFAULT 1200,
+  reserve_percent   REAL NOT NULL DEFAULT 30,
+  max_mission_seconds INTEGER NOT NULL DEFAULT 600,
+  /** Local time window outside which flights are refused, e.g. 06:00 to 22:00. */
+  curfew_start_minute INTEGER NOT NULL DEFAULT 0,
+  curfew_end_minute   INTEGER NOT NULL DEFAULT 1440,
+  state         TEXT NOT NULL DEFAULT 'offline',
+  battery_percent REAL NOT NULL DEFAULT 100,
+  latitude      REAL NOT NULL DEFAULT 0,
+  longitude     REAL NOT NULL DEFAULT 0,
+  altitude_m    REAL NOT NULL DEFAULT 0,
+  heading_deg   REAL NOT NULL DEFAULT 0,
+  last_contact_at INTEGER,
+  last_error    TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS drone_missions (
+  id            TEXT PRIMARY KEY,
+  drone_id      TEXT REFERENCES drones(id) ON DELETE SET NULL,
+  status        TEXT NOT NULL DEFAULT 'proposed',
+  reason        TEXT NOT NULL DEFAULT '',
+  trigger_event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+  /** The plate that caused the dispatch, when there was one. */
+  subject_plate TEXT NOT NULL DEFAULT '',
+  target_latitude  REAL NOT NULL DEFAULT 0,
+  target_longitude REAL NOT NULL DEFAULT 0,
+  target_label  TEXT NOT NULL DEFAULT '',
+  proposed_at   INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  authorised_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  authorised_at INTEGER,
+  authority     TEXT NOT NULL DEFAULT '',
+  launched_at   INTEGER,
+  ended_at      INTEGER,
+  outcome       TEXT NOT NULL DEFAULT '',
+  distance_m    REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS missions_by_time ON drone_missions (proposed_at DESC);
+CREATE INDEX IF NOT EXISTS missions_by_status ON drone_missions (status);
+
+/** Every retasking and every position report, so a flight can be reconstructed. */
+CREATE TABLE IF NOT EXISTS mission_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  mission_id TEXT NOT NULL REFERENCES drone_missions(id) ON DELETE CASCADE,
+  at         INTEGER NOT NULL,
+  kind       TEXT NOT NULL,
+  latitude   REAL,
+  longitude  REAL,
+  altitude_m REAL,
+  battery_percent REAL,
+  detail     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS mission_log_by_mission ON mission_log (mission_id, at);
 `;

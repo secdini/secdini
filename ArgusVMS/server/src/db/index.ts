@@ -32,6 +32,12 @@ function migrate(): void {
     db.exec(`ALTER TABLE cameras ADD COLUMN analytics TEXT NOT NULL DEFAULT '{}'`);
     log.info('migrated: cameras.analytics');
   }
+  // Cameras carry a position so a sighting can retask an aircraft to it.
+  if (!cameraColumns.has('latitude')) {
+    db.exec('ALTER TABLE cameras ADD COLUMN latitude REAL NOT NULL DEFAULT 0');
+    db.exec('ALTER TABLE cameras ADD COLUMN longitude REAL NOT NULL DEFAULT 0');
+    log.info('migrated: cameras.latitude, cameras.longitude');
+  }
 }
 
 type Param = string | number | bigint | null | Uint8Array;

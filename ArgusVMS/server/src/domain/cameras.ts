@@ -33,6 +33,8 @@ export function mapCamera(row: CameraRow, tags: string[]): Camera {
     state: row.state as CameraState,
     stateChangedAt: row.state_changed_at,
     lastError: row.last_error,
+    latitude: row.latitude ?? 0,
+    longitude: row.longitude ?? 0,
     analytics: parseAnalytics(row.analytics ?? '{}'),
     tags,
     createdAt: row.created_at,
@@ -86,6 +88,8 @@ export interface CameraInput {
   motionSensitivity?: number;
   ptzKind?: Camera['ptzKind'];
   ptzUrl?: string;
+  latitude?: number;
+  longitude?: number;
   analytics?: CameraAnalyticsConfig;
   tags?: string[];
 }
@@ -97,8 +101,9 @@ export function createCamera(input: CameraInput): Camera {
     run(
       `INSERT INTO cameras (id, name, description, location, source_kind, source_url, username, password,
         transport, enabled, recording_mode, retention_days, transcode, motion_enabled, motion_sensitivity,
-        ptz_kind, ptz_url, analytics, state, state_changed_at, last_error, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
+        ptz_kind, ptz_url, analytics, latitude, longitude, state, state_changed_at, last_error,
+        created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'',?,?)`,
       id,
       input.name,
       input.description ?? '',
@@ -117,6 +122,8 @@ export function createCamera(input: CameraInput): Camera {
       input.ptzKind ?? 'none',
       input.ptzUrl ?? '',
       JSON.stringify(input.analytics ?? {}),
+      input.latitude ?? 0,
+      input.longitude ?? 0,
       'offline',
       now,
       now,
@@ -144,6 +151,8 @@ const UPDATABLE: Array<[keyof CameraInput, string, (value: unknown) => string | 
   ['ptzKind', 'ptz_kind', (v) => String(v)],
   ['ptzUrl', 'ptz_url', (v) => String(v)],
   ['analytics', 'analytics', (v) => JSON.stringify(v ?? {})],
+  ['latitude', 'latitude', (v) => Number(v)],
+  ['longitude', 'longitude', (v) => Number(v)],
 ];
 
 export function updateCamera(id: string, input: Partial<CameraInput>): Camera | undefined {
