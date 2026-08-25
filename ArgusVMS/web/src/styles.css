@@ -464,3 +464,8 @@ table.grid td.actions { text-align: right; white-space: nowrap; }
 .proposal .check.bad { color: #ff938c; }
 .proposal .check.good { color: var(--text-faint); }
 .proposal .countdown { font-family: var(--mono); color: #ffcf7d; }
+
+/* The access control settings form and its action row. */
+.form-actions { display: flex; gap: 8px; padding: 0 12px 12px; }
+.text-bad { color: #ff938c; }
+table.grid th[scope], table.grid tbody th { text-align: left; color: var(--text-faint); font-weight: 500; width: 200px; }

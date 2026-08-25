@@ -24,7 +24,7 @@ export interface DispatchPolicy {
 
 const DEFAULTS: DispatchPolicy = {
   enabled: true,
-  eventTypes: ['gate.breach'],
+  eventTypes: ['gate.breach', 'gate.forced'],
   proposalTtlSeconds: 120,
   pursuitEnabled: true,
   noticeText:

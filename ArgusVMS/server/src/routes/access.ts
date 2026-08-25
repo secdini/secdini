@@ -10,6 +10,9 @@ import { recordAudit } from '../domain/users.js';
 import { bus } from '../events/bus.js';
 import { badRequest, notFound } from '../util/errors.js';
 import { DAY } from '../util/time.js';
+import { readLenelConfig, writeLenelConfig } from '../access/providers/lenel.js';
+import { listMappings, mapReaderToGate, readState } from '../access/state.js';
+import { providerById, providers, restartAccessSync, syncCredentials } from '../access/sync.js';
 
 export const accessRouter = Router();
 
@@ -142,4 +145,92 @@ accessRouter.post('/reads', requirePermission('access.manage'), handle(async (re
   }
 
   res.status(201).json(read);
+}));
+
+/* ------------------------------- providers -------------------------------- */
+
+/**
+ * Access control system integration.
+ *
+ * The webhook above always works and needs nothing configured. A provider goes
+ * further: it owns the credential register and streams its own events, so the
+ * VMS knows which badges are valid without anybody retyping them.
+ */
+accessRouter.get('/providers', requirePermission('access.view'), handle(async (_req, res) => {
+  const config = readLenelConfig();
+  res.json(providers().map((provider) => ({
+    id: provider.id,
+    label: provider.label,
+    configured: provider.configured(),
+    state: readState(provider.id),
+    ...(provider.id === 'lenel' ? {
+      // The password is never sent back; the client only needs to know whether
+      // one is stored.
+      config: { ...config, password: '', hasPassword: config.password.length > 0 },
+    } : {}),
+  })));
+}));
+
+accessRouter.put('/providers/lenel/config', requirePermission('access.manage'), handle(async (req, res) => {
+  const parsed = z.object({
+    enabled: z.boolean().optional(),
+    baseUrl: z.string().max(300).optional(),
+    username: z.string().max(120).optional(),
+    password: z.string().max(200).optional(),
+    directory: z.string().max(120).optional(),
+    verifyTls: z.boolean().optional(),
+    pollSeconds: z.number().int().min(2).max(300).optional(),
+    syncMinutes: z.number().int().min(1).max(1440).optional(),
+    applicationId: z.string().max(120).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) throw badRequest('Invalid OnGuard settings', parsed.error.flatten());
+
+  const config = writeLenelConfig(parsed.data);
+  // The poll and sync timers are built from these settings, so rebuild them.
+  restartAccessSync();
+  recordAudit({
+    userId: req.auth!.userId,
+    username: req.auth!.username,
+    action: 'access.provider.configured',
+    target: 'lenel',
+    detail: Object.keys(parsed.data).filter((key) => key !== 'password').join(','),
+    ip: req.ip ?? '',
+  });
+  res.json({ ...config, password: '', hasPassword: config.password.length > 0 });
+}));
+
+accessRouter.post('/providers/:id/test', requirePermission('access.manage'), handle(async (req, res) => {
+  const provider = providerById(req.params.id!);
+  if (!provider) throw notFound('No such provider.');
+  res.json(await provider.test());
+}));
+
+accessRouter.post('/providers/:id/sync', requirePermission('access.manage'), handle(async (req, res) => {
+  const provider = providerById(req.params.id!);
+  if (!provider) throw notFound('No such provider.');
+  if (!provider.configured()) throw badRequest('That provider is not configured yet.');
+  try {
+    const result = await syncCredentials(provider, { id: req.auth!.userId, username: req.auth!.username });
+    res.json(result);
+  } catch (error) {
+    throw badRequest(error instanceof Error ? error.message : 'The sync failed.');
+  }
+}));
+
+accessRouter.get('/providers/:id/readers', requirePermission('access.view'), handle(async (req, res) => {
+  res.json(listMappings(req.params.id!));
+}));
+
+accessRouter.put('/providers/:id/readers/:externalId', requirePermission('access.manage'), handle(async (req, res) => {
+  const parsed = z.object({ gateId: z.string().nullable() }).safeParse(req.body);
+  if (!parsed.success) throw badRequest('A gate id, or null to unmap, is required.');
+
+  const mapping = mapReaderToGate(req.params.id!, req.params.externalId!, parsed.data.gateId);
+  if (!mapping) throw notFound('No such reader.');
+  recordAudit({
+    userId: req.auth!.userId, username: req.auth!.username,
+    action: 'access.reader.mapped', target: mapping.externalId,
+    detail: `${mapping.externalName} → ${mapping.gateName ?? 'unmapped'}`, ip: req.ip ?? '',
+  });
+  res.json(mapping);
 }));

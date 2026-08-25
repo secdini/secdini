@@ -144,16 +144,30 @@ export function FleetAdmin() {
         </div>
         {tags.length === 0 ? <Empty title="No tags registered" /> : (
           <table className="grid">
-            <thead><tr><th>Label</th><th className="mono">Tag</th><th className="mono">Plate</th><th>Expires</th><th /></tr></thead>
+            <thead>
+              <tr>
+                <th>Label</th><th className="mono">Tag</th><th className="mono">Plate</th>
+                <th>Held by</th><th>Source</th><th>Expires</th><th />
+              </tr>
+            </thead>
             <tbody>
               {tags.map((tag) => (
                 <tr key={tag.id}>
-                  <td>{tag.label}</td>
+                  <td>
+                    {tag.label}
+                    {!tag.active ? <span className="badge" style={{ marginLeft: 6 }}>inactive</span> : null}
+                  </td>
                   <td className="mono">{tag.tagId}</td>
                   <td className="mono">{tag.plate || '—'}</td>
+                  <td>{tag.cardholder || <span className="muted">—</span>}</td>
+                  <td>
+                    {tag.source === 'manual'
+                      ? <span className="muted">entered here</span>
+                      : <span className="badge info">{tag.source}</span>}
+                  </td>
                   <td className="muted">{tag.expiresAt ? fullStamp(tag.expiresAt) : 'never'}</td>
                   <td className="actions">
-                    {can('access.manage') ? (
+                    {can('access.manage') && tag.source === 'manual' ? (
                       <button
                         type="button"
                         className="btn sm danger"
@@ -163,6 +177,11 @@ export function FleetAdmin() {
                       >
                         Remove
                       </button>
+                    ) : null}
+                    {tag.source !== 'manual' ? (
+                      <span className="muted" title="Revoke it in the access control system instead.">
+                        owned upstream
+                      </span>
                     ) : null}
                   </td>
                 </tr>

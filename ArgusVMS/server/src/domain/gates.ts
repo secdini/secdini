@@ -104,6 +104,11 @@ export interface AccessTag {
   active: boolean;
   expiresAt: number | null;
   createdAt: number;
+  /** 'manual', or the id of the provider that owns this credential. */
+  source: string;
+  externalId: string;
+  cardholder: string;
+  syncedAt: number | null;
 }
 
 interface TagRow {
@@ -114,6 +119,10 @@ interface TagRow {
   active: number;
   expires_at: number | null;
   created_at: number;
+  source: string;
+  external_id: string;
+  cardholder: string;
+  synced_at: number | null;
 }
 
 const mapTag = (row: TagRow): AccessTag => ({
@@ -124,6 +133,10 @@ const mapTag = (row: TagRow): AccessTag => ({
   active: row.active === 1,
   expiresAt: row.expires_at,
   createdAt: row.created_at,
+  source: row.source ?? 'manual',
+  externalId: row.external_id ?? '',
+  cardholder: row.cardholder ?? '',
+  syncedAt: row.synced_at ?? null,
 });
 
 export function listTags(): AccessTag[] {
@@ -147,6 +160,89 @@ export function createTag(input: {
 
 export function deleteTag(id: string): boolean {
   return run('DELETE FROM access_tags WHERE id = ?', id).changes > 0;
+}
+
+export function getTagByTagId(tagId: string): AccessTag | undefined {
+  const row = get<TagRow>('SELECT * FROM access_tags WHERE tag_id = ?', tagId);
+  return row ? mapTag(row) : undefined;
+}
+
+/**
+ * Bring the register into line with what a provider holds.
+ *
+ * Credentials the provider owns are inserted or updated; ones it no longer
+ * lists are deactivated rather than deleted, so a badge that disappears from
+ * the directory stops opening doors here without erasing the history of the
+ * reads it made. Manually registered tags are never touched — an operator's own
+ * entry is not the access system's to revoke.
+ */
+export function reconcileProviderCredentials(
+  provider: string,
+  credentials: Array<{
+    tagId: string;
+    externalId: string;
+    label: string;
+    cardholder: string;
+    active: boolean;
+    expiresAt: number | null;
+    plate?: string;
+  }>,
+): { added: number; updated: number; deactivated: number } {
+  const now = Date.now();
+  const seen = new Set<string>();
+  let added = 0;
+  let updated = 0;
+
+  for (const credential of credentials) {
+    if (!credential.tagId) continue;
+    seen.add(credential.tagId);
+
+    const existing = get<TagRow>('SELECT * FROM access_tags WHERE tag_id = ?', credential.tagId);
+    if (existing && existing.source !== provider && existing.source !== 'manual') continue;
+
+    if (existing) {
+      run(
+        `UPDATE access_tags SET label = ?, plate = ?, active = ?, expires_at = ?, source = ?,
+          external_id = ?, cardholder = ?, synced_at = ? WHERE id = ?`,
+        credential.label,
+        (credential.plate ?? existing.plate ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+        bool(credential.active),
+        credential.expiresAt,
+        provider,
+        credential.externalId,
+        credential.cardholder,
+        now,
+        existing.id,
+      );
+      updated += 1;
+    } else {
+      run(
+        `INSERT INTO access_tags (id, tag_id, label, plate, active, expires_at, created_at,
+          source, external_id, cardholder, synced_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        newId('tag'),
+        credential.tagId,
+        credential.label,
+        (credential.plate ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+        bool(credential.active),
+        credential.expiresAt,
+        now,
+        provider,
+        credential.externalId,
+        credential.cardholder,
+        now,
+      );
+      added += 1;
+    }
+  }
+
+  let deactivated = 0;
+  for (const row of all<TagRow>('SELECT * FROM access_tags WHERE source = ? AND active = 1', provider)) {
+    if (seen.has(row.tag_id)) continue;
+    run('UPDATE access_tags SET active = 0, synced_at = ? WHERE id = ?', now, row.id);
+    deactivated += 1;
+  }
+
+  return { added, updated, deactivated };
 }
 
 /** Why a presented tag was or was not accepted. */

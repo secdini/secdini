@@ -57,6 +57,11 @@ same barrier. A plate read with no valid tag beside it is a breach, and a breach
 can *propose* a flight — which a person then authorises, or does not. See
 [Aerial dispatch](#aerial-dispatch).
 
+**Access control.** Argus can take its credential register and its door events
+from a Lenel OnGuard system over OpenAccess, so nobody retypes a badge list and
+a forced door raises an alarm here as well as there. See
+[Access control systems](#access-control-systems).
+
 **Access.** Users hold a role; a role holds permissions and, optionally, a
 camera scope limited to certain groups. A scoped operator cannot see cameras
 outside their groups anywhere — not in the tree, the event log, the timeline, or
@@ -332,6 +337,69 @@ onto its cloud API. Nothing here has been flown against real hardware.
 A drone that streams RTSP is also just a camera to Argus: add it as one and it
 records, plays back and runs analytics like any other.
 
+## Access control systems
+
+Argus works with no access control system at all: an operator can register tags
+by hand, and any reader that can make an HTTP request can post what it saw to
+`POST /api/access/reads`. Connecting a real system replaces the typing.
+
+**Lenel OnGuard** is the one implemented, over **OpenAccess** — the REST service
+OnGuard exposes. Configure it under *Admin → Access control*: the OpenAccess
+host, the application id OnGuard issues for the client, a service account, and
+optionally a directory. **Test connection** signs in and reports the OnGuard
+version it found. Everything else runs on two timers: events are pulled every
+few seconds, and the credential register is reconciled every few minutes.
+
+**The register.** Badges are joined to their cardholders, so a tag in Argus
+carries the name of the person it belongs to. A badge is valid here only if
+OnGuard says its status is active and its deactivation date has not passed.
+Rows OnGuard owns are marked as its own and cannot be deleted from the Argus
+screens — revoking a badge is OnGuard's job, and a row deleted here would come
+back on the next sync. A badge that disappears from OnGuard is **deactivated,
+not deleted**, so the reads already recorded against it still make sense. Tags
+an operator entered by hand are never touched by a sync.
+
+**Readers.** OnGuard's readers are listed as they are seen and mapped onto
+gates in the same screen. The mapping is what lets a door event land on the
+right barrier — and, because a gate carries a position, what lets a forced door
+be somewhere rather than nowhere.
+
+**Events.** Each OnGuard event is classified from its description and turned
+into what this system already understands:
+
+| OnGuard says | Argus records |
+| --- | --- |
+| Access granted | a valid tag read at the mapped gate |
+| Access denied, badge not in panel | a `gate.denied` warning and an invalid tag read |
+| Door forced open | a `gate.forced` **alarm**, carrying the gate's position |
+| Door held open | a `gate.held` event |
+
+A valid read is what stops the plate reader calling an ordinary entry a breach.
+A forced door is on the dispatch trigger list beside `gate.breach`, so it can
+propose a flight — still with a person authorising it, as everywhere else.
+
+Polling is cursor-based on the event timestamp, so a restart does not replay the
+log, and events are de-duplicated by their OnGuard id in case the feed repeats
+itself. On a cold start only the last five minutes are pulled: replaying a week
+of door events into the alarm log helps nobody.
+
+**What is verified, and what is not.** The client has never spoken to a real
+OnGuard appliance. It is tested against a stand-in OpenAccess service that
+returns the shapes OnGuard's API documents — sign-in and session tokens, the
+401-and-retry path when a session lapses, paged `instances` queries for
+`Lnl_Badge`, `Lnl_Cardholder`, `Lnl_Reader` and `Lnl_LoggedEvent`, and
+timestamp-filtered event pulls. That proves the client's own logic: paging,
+cursors, joining, reconciling, classification and ingestion. It does not prove
+the field names match a particular OnGuard version. Every endpoint path and
+type name is deliberately collected in one block at the top of
+`server/src/access/providers/lenel.ts`, so correcting them against a real
+installation is one edit rather than a search.
+
+Another access control system is an `AccessProvider`
+(`server/src/access/provider.ts`) — five calls: `configured`, `test`,
+`credentials`, `readers`, `events`. Everything downstream is written against
+that interface, not against OnGuard.
+
 ## How the pieces fit
 
 **One process per camera, four sinks.** Decoding a stream is the expensive
@@ -372,7 +440,7 @@ ArgusVMS/
 │   │   ├── db/         schema, access helpers, first-boot bootstrap
 │   │   ├── domain/     cameras, users, events, bookmarks, segment index
 │   │   ├── events/     internal bus and the alarm rule engine
-│   │   ├── access/     gate breach correlation
+│   │   ├── access/     gate breach correlation, access control providers
 │   │   ├── analytics/  dispatcher, tracks and voting, plate reader, face
 │   │   │               engine, retention and biometric policy
 │   │   ├── drones/     adapter contract, simulator, safety gates, mission
@@ -407,6 +475,8 @@ POST /api/events/:id/ack                 POST /api/exports
 GET  /api/bookmarks                      GET  /api/media/exports/:id/download
 POST /api/investigations/:id/export      GET  /api/system/health
 POST /api/access/reads                   GET  /api/drones
+GET  /api/access/providers               POST /api/access/providers/:id/sync
+PUT  /api/access/providers/lenel/config  PUT  /api/access/providers/:id/readers/:externalId
 POST /api/drones/proposals               POST /api/drones/proposals/:id/authorise
 POST /api/drones/missions/:id/abort      GET  /api/drones/missions/:id
 ```
@@ -425,6 +495,10 @@ POST /api/drones/missions/:id/abort      GET  /api/drones/missions/:id
 - **Face recognition is CPU-bound and unvalidated here.** See above: seconds per
   frame without a GPU, and no accuracy figures, because measuring them honestly
   needs real faces.
+- **The OnGuard client has not met a real OnGuard.** It is proven against a
+  stand-in OpenAccess service, which tests the client's logic and not the field
+  names of any particular version. See
+  [Access control systems](#access-control-systems).
 - **No aircraft has ever flown this.** The mission engine, the safety gates and
   the screens are exercised against a simulator only. A real airframe needs a
   `DroneAdapter`, and everything about the flight envelope needs checking

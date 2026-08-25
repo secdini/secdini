@@ -291,7 +291,36 @@ CREATE TABLE IF NOT EXISTS access_tags (
   plate      TEXT NOT NULL DEFAULT '',
   active     INTEGER NOT NULL DEFAULT 1,
   expires_at INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  /* Which system owns this credential: 'manual', or a provider id. */
+  source     TEXT NOT NULL DEFAULT 'manual',
+  /* The identifier the owning system knows it by, for reconciling a sync. */
+  external_id TEXT NOT NULL DEFAULT '',
+  cardholder  TEXT NOT NULL DEFAULT '',
+  synced_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS access_tags_by_source ON access_tags (source, external_id);
+
+/* Which reader on the access control system corresponds to which gate here. */
+CREATE TABLE IF NOT EXISTS reader_map (
+  id           TEXT PRIMARY KEY,
+  provider     TEXT NOT NULL,
+  external_id  TEXT NOT NULL,
+  external_name TEXT NOT NULL DEFAULT '',
+  gate_id      TEXT REFERENCES gates(id) ON DELETE CASCADE,
+  created_at   INTEGER NOT NULL,
+  UNIQUE (provider, external_id)
+);
+
+/* Where each provider's event stream has been read up to. */
+CREATE TABLE IF NOT EXISTS provider_state (
+  provider    TEXT PRIMARY KEY,
+  cursor      TEXT NOT NULL DEFAULT '',
+  last_sync_at INTEGER,
+  last_event_at INTEGER,
+  last_error  TEXT NOT NULL DEFAULT '',
+  healthy     INTEGER NOT NULL DEFAULT 0,
+  detail      TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tag_reads (

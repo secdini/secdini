@@ -316,6 +316,11 @@ export interface AccessTag {
   active: boolean;
   expiresAt: number | null;
   createdAt: number;
+  /** 'manual' for an operator entry, otherwise the provider that owns it. */
+  source: string;
+  externalId: string;
+  cardholder: string;
+  syncedAt: number | null;
 }
 
 export interface TagRead {
@@ -418,4 +423,54 @@ export interface DroneOverview {
   drones: Drone[];
   proposals: Mission[];
   policy: DispatchPolicy;
+}
+
+/* --------------------------- access control system ------------------------ */
+
+export interface LenelConfig {
+  enabled: boolean;
+  baseUrl: string;
+  username: string;
+  password: string;
+  directory: string;
+  verifyTls: boolean;
+  pollSeconds: number;
+  syncMinutes: number;
+  applicationId: string;
+  /** The server never sends the stored password back, only whether it has one. */
+  hasPassword?: boolean;
+}
+
+export interface ProviderState {
+  provider: string;
+  cursor: string;
+  lastSyncAt: number | null;
+  lastEventAt: number | null;
+  lastError: string;
+  healthy: boolean;
+  detail: string;
+}
+
+export interface AccessProviderSummary {
+  id: string;
+  label: string;
+  configured: boolean;
+  state: ProviderState;
+  config?: LenelConfig;
+}
+
+export interface ReaderMapping {
+  id: string;
+  provider: string;
+  externalId: string;
+  externalName: string;
+  gateId: string | null;
+  gateName?: string;
+}
+
+export interface SyncResult {
+  added: number;
+  updated: number;
+  deactivated: number;
+  readers: number;
 }

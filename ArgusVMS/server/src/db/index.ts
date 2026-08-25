@@ -32,6 +32,15 @@ function migrate(): void {
     db.exec(`ALTER TABLE cameras ADD COLUMN analytics TEXT NOT NULL DEFAULT '{}'`);
     log.info('migrated: cameras.analytics');
   }
+  const tagColumns = columns('access_tags');
+  if (tagColumns.size > 0 && !tagColumns.has('source')) {
+    db.exec("ALTER TABLE access_tags ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
+    db.exec("ALTER TABLE access_tags ADD COLUMN external_id TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE access_tags ADD COLUMN cardholder TEXT NOT NULL DEFAULT ''");
+    db.exec('ALTER TABLE access_tags ADD COLUMN synced_at INTEGER');
+    log.info('migrated: access_tags provider columns');
+  }
+
   // Cameras carry a position so a sighting can retask an aircraft to it.
   if (!cameraColumns.has('latitude')) {
     db.exec('ALTER TABLE cameras ADD COLUMN latitude REAL NOT NULL DEFAULT 0');

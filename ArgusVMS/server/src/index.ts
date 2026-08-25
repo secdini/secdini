@@ -14,6 +14,7 @@ import { reconcileExportsOnBoot } from './media/exporter.js';
 import { streamManager } from './media/manager.js';
 import { startRecorder, stopRecorder } from './media/recorder.js';
 import { startBreachDetection } from './access/breach.js';
+import { startAccessSync, stopAccessSync } from './access/sync.js';
 import { startDispatch } from './drones/dispatch.js';
 import { droneManager } from './drones/manager.js';
 import { accessRouter } from './routes/access.js';
@@ -103,6 +104,7 @@ server.listen(config.port, config.host, () => {
   startRuleEngine();
   void startAnalytics();
   startBreachDetection();
+  startAccessSync();
   startDispatch();
   void droneManager.start();
 });
@@ -114,6 +116,7 @@ function shutdown(signal: string): void {
   log.info(`${signal} received, shutting down`);
   stopRecorder();
   stopAnalytics();
+  stopAccessSync();
   droneManager.stop();
   streamManager.stop();
   server.close(() => process.exit(0));
