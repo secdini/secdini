@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SamScout</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span>SamScout</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="search" aria-selected="true">Opportunities</button>
+      <button role="tab" data-tab="saved" aria-selected="false">Saved <span class="count" id="saved-count"></span></button>
+      <button role="tab" data-tab="entities" aria-selected="false">Entities</button>
+    </nav>
+  </header>
+
+  <div id="demo-banner" class="banner" hidden>
+    <strong>Sample data.</strong> No SAM.gov API key is configured, so these notices and entities are invented.
+    Add <code>SAM_API_KEY</code> to <code>.env</code> and restart to search live data.
+  </div>
+
+  <main>
+    <!-- Opportunities -->
+    <section id="tab-search" class="tab">
+      <form id="search-form" class="panel filters" autocomplete="off">
+        <div class="row">
+          <label class="grow">Keywords in title
+            <input name="q" type="search" placeholder="e.g. cloud hosting, janitorial">
+          </label>
+          <label>NAICS
+            <input name="naics" inputmode="numeric" pattern="\d{2,6}" maxlength="6" placeholder="541512">
+          </label>
+          <label>State
+            <input name="state" maxlength="2" pattern="[A-Za-z]{2}" placeholder="VA" class="short">
+          </label>
+        </div>
+        <div class="row">
+          <label>Notice type
+            <select name="type"><option value="">Any</option></select>
+          </label>
+          <label class="grow">Set-aside
+            <select name="setAside"><option value="">Any</option></select>
+          </label>
+          <label class="grow">Agency
+            <input name="agency" placeholder="e.g. Veterans Affairs">
+          </label>
+        </div>
+        <div class="row">
+          <label>Posted from
+            <input name="postedFrom" type="date">
+          </label>
+          <label>Posted to
+            <input name="postedTo" type="date">
+          </label>
+          <label class="check">
+            <input name="openOnly" type="checkbox" checked> Still accepting responses
+          </label>
+          <div class="actions">
+            <button type="button" id="save-search" class="ghost">Save search</button>
+            <button type="submit" class="primary">Search</button>
+          </div>
+        </div>
+        <div id="saved-searches" class="chips" hidden></div>
+      </form>
+
+      <div class="results-head">
+        <p id="summary" class="muted" aria-live="polite"></p>
+        <div class="results-tools">
+          <label class="inline">Sort
+            <select id="sort">
+              <option value="deadline">Deadline soonest</option>
+              <option value="posted">Newest posted</option>
+              <option value="title">Title A–Z</option>
+            </select>
+          </label>
+          <button type="button" id="export" class="ghost" disabled>Export CSV</button>
+        </div>
+      </div>
+      <div id="results" class="list"></div>
+      <div id="pager" class="pager" hidden>
+        <button type="button" id="prev" class="ghost">← Previous</button>
+        <span id="page-info" class="muted"></span>
+        <button type="button" id="next" class="ghost">Next →</button>
+      </div>
+    </section>
+
+    <!-- Saved opportunities -->
+    <section id="tab-saved" class="tab" hidden>
+      <div class="results-head">
+        <p class="muted">Opportunities you've starred are kept in this browser.</p>
+      </div>
+      <div id="saved-list" class="list"></div>
+    </section>
+
+    <!-- Entities -->
+    <section id="tab-entities" class="tab" hidden>
+      <form id="entity-form" class="panel filters" autocomplete="off">
+        <div class="row">
+          <label>Search by
+            <select name="by">
+              <option value="name">Business name</option>
+              <option value="uei">UEI</option>
+              <option value="cage">CAGE code</option>
+            </select>
+          </label>
+          <label class="grow">Value
+            <input name="value" type="search" required placeholder="e.g. Demo Secure Systems">
+          </label>
+          <div class="actions">
+            <button type="submit" class="primary">Look up</button>
+          </div>
+        </div>
+      </form>
+      <p id="entity-summary" class="muted" aria-live="polite"></p>
+      <div id="entity-results" class="list"></div>
+    </section>
+  </main>
+
+  <footer class="foot muted">
+    Data from the SAM.gov public APIs. Always confirm details on SAM.gov before you bid.
+  </footer>
+</body>
+</html>

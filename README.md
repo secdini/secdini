@@ -176,3 +176,9 @@ the same time. Current usage is shown in Settings.
 - **Fixed camera assumed.** The motion detector rebaselines on large global
   changes, so a phone that gets bumped recovers, but a handheld phone will
   trigger constantly.
+
+---
+
+# Also in this repo
+
+- [SamScout](SamScout/README.md): a web app for searching SAM.gov contract opportunities and looking up registered entities.

@@ -1,0 +1,13 @@
+{
+  "name": "samscout",
+  "version": "0.1.0",
+  "description": "Search SAM.gov contract opportunities and look up registered entities.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js"
+  }
+}
