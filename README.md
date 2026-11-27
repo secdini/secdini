@@ -181,4 +181,5 @@ the same time. Current usage is shown in Settings.
 
 # Also in this repo
 
+- [SAM Monitor](sam/README.md): a daily SAM.gov solicitation digest and dashboard for a Raspberry Pi.
 - [SamScout](SamScout/README.md): a web app for searching SAM.gov contract opportunities and looking up registered entities.

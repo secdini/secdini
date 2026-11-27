@@ -1,0 +1,39 @@
+{
+  "totalRecords": 2,
+  "limit": 100,
+  "offset": 0,
+  "opportunitiesData": [
+    {
+      "noticeId": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "title": "Unarmed Guard Services - Federal Building",
+      "solicitationNumber": "SAMPLE-26-Q-0001",
+      "fullParentPathName": "GENERAL SERVICES ADMINISTRATION.PUBLIC BUILDINGS SERVICE.PBS R11 ACQUISITION",
+      "postedDate": "2026-11-26",
+      "type": "Combined Synopsis/Solicitation",
+      "baseType": "Combined Synopsis/Solicitation",
+      "typeOfSetAside": "SBA",
+      "typeOfSetAsideDescription": "Total Small Business Set-Aside (FAR 19.5)",
+      "responseDeadLine": "2026-12-15T14:00:00-05:00",
+      "naicsCode": "561612",
+      "classificationCode": "S206",
+      "active": "Yes",
+      "placeOfPerformance": {"city": {"code": "50000", "name": "Washington"}, "state": {"code": "DC", "name": "District of Columbia"}},
+      "description": "https://api.sam.gov/prod/opportunities/v1/noticedesc?noticeid=a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "uiLink": "https://sam.gov/opp/a1b2c3d4e5f60718293a4b5c6d7e8f90/view"
+    },
+    {
+      "noticeId": "ffeeddccbbaa99887766554433221100",
+      "title": "Sources Sought: Access Control <Upgrade> & Monitoring",
+      "solicitationNumber": "SAMPLE-26-SS-0002",
+      "fullParentPathName": "VETERANS AFFAIRS, DEPARTMENT OF.VETERANS AFFAIRS, DEPARTMENT OF.NETWORK CONTRACT OFFICE 5",
+      "postedDate": "2026-11-27",
+      "type": "Sources Sought",
+      "typeOfSetAside": null,
+      "typeOfSetAsideDescription": null,
+      "responseDeadLine": null,
+      "naicsCode": "561612",
+      "active": "Yes",
+      "uiLink": null
+    }
+  ]
+}
