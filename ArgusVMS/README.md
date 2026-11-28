@@ -117,6 +117,10 @@ npm test          # motion detector, playlists, retention, auth
 npm run typecheck # both workspaces
 ```
 
+The last full verification and validation pass — what was measured, what passed,
+the defects it found and what it could not prove — is in
+[docs/verification-and-validation.md](docs/verification-and-validation.md).
+
 ## Adding a real camera
 
 **Admin → Cameras → Add camera.** For most devices the only things that matter

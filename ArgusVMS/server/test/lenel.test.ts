@@ -220,7 +220,7 @@ describe('reconciling the register', () => {
     // Take out a badge that is currently active — withdrawing one that was
     // already expired would prove nothing about deactivation.
     const index = BADGES.findIndex((badge) => badge.ID === '10001');
-    const [removed] = BADGES.splice(index, 1);
+    const removed = BADGES.splice(index, 1)[0]!;
     try {
       const result = await m.sync.syncCredentials(m.lenel.lenelProvider);
       assert.equal(result.deactivated, 1);
