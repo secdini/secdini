@@ -196,3 +196,30 @@ describe('partial readings', () => {
     }
   });
 });
+
+describe('the stored crop', () => {
+  test('is encoded as the JPEG its name and content type promise', async () => {
+    const sharp = (await import('sharp')).default;
+    const { encodeCropForStorage } = await import('../src/analytics/plate/rectify.js');
+
+    // The rectifier hands over PNG; what gets written must not be PNG.
+    const png = await sharp({
+      create: { width: 96, height: 32, channels: 3, background: { r: 240, g: 240, b: 240 } },
+    }).png().toBuffer();
+    assert.equal(png[0], 0x89, 'the rectifier really does produce PNG');
+
+    const stored = await encodeCropForStorage(png);
+    assert.ok(stored, 'a crop should come back');
+    assert.equal(stored![0], 0xff, 'JPEG starts ff d8');
+    assert.equal(stored![1], 0xd8);
+    const probed = await sharp(stored!).metadata();
+    assert.equal(probed.format, 'jpeg');
+    assert.equal(probed.width, 96);
+    assert.equal(probed.height, 32);
+  });
+
+  test('refuses to invent a crop out of bytes that are not an image', async () => {
+    const { encodeCropForStorage } = await import('../src/analytics/plate/rectify.js');
+    assert.equal(await encodeCropForStorage(Buffer.from('not an image at all')), undefined);
+  });
+});

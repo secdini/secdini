@@ -27,8 +27,22 @@ CREATE TABLE IF NOT EXISTS users (
   disabled      INTEGER NOT NULL DEFAULT 0,
   must_change   INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
-  last_login_at INTEGER
+  last_login_at INTEGER,
+  -- Bumped whenever every session of this user must stop being accepted, such
+  -- as a password change. Tokens carry the epoch they were signed under.
+  token_epoch   INTEGER NOT NULL DEFAULT 0
 );
+
+-- One row per token withdrawn before it expired, so signing out ends that
+-- session without ending the user's other ones. Rows are dropped once the
+-- token they name would have expired anyway.
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti        TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revoked_expiry ON revoked_tokens(expires_at);
 
 CREATE TABLE IF NOT EXISTS tags (
   id         TEXT PRIMARY KEY,

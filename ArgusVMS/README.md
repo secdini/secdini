@@ -119,7 +119,9 @@ npm run typecheck # both workspaces
 
 The last full verification and validation pass — what was measured, what passed,
 the defects it found and what it could not prove — is in
-[docs/verification-and-validation.md](docs/verification-and-validation.md).
+[docs/verification-and-validation.md](docs/verification-and-validation.md), and
+the optimization pass that followed it, with before and after figures, is in
+[docs/performance.md](docs/performance.md).
 
 ## Adding a real camera
 
@@ -406,11 +408,21 @@ that interface, not against OnGuard.
 
 ## How the pieces fit
 
-**One process per camera, four sinks.** Decoding a stream is the expensive
-part, so it happens once. The same decode feeds live HLS, the archive, the
-snapshot used by the tree, and the analytics tap. Cameras whose codec already
-suits the browser are copied rather than re-encoded, so the CPU cost is
-dominated by the analytics scale-down.
+**One process per camera, four sinks, one encoder.** Decoding a stream is the
+expensive part, so it happens once. The same decode feeds live HLS, the archive,
+the snapshot used by the tree, and the analytics tap. Cameras whose codec
+already suits the browser are copied rather than re-encoded. Where a camera does
+have to be re-encoded, live view and the archive want the same encoded stream,
+so they are fed from one encoder through ffmpeg's `tee` rather than from an
+encoder each — a third less CPU per transcoded camera, measured.
+
+**Recognition runs in a worker thread.** Plate and face recognition are
+WebAssembly, and WebAssembly does not yield: on the main thread, reading a plate
+held the event loop for over 100 ms and reading a face for 1.4 seconds, during
+which the server answered nothing at all. In a thread of its own it holds up
+only itself. The engines are given their policy with each frame rather than
+reading it, because a worker that reached for the catalogue would open a second
+handle onto the same database file.
 
 **The archive is files, the database is an index.** ffmpeg names each segment
 with a UTC timestamp; a poller indexes files once a newer one exists, which is
@@ -445,15 +457,17 @@ ArgusVMS/
 │   │   ├── domain/     cameras, users, events, bookmarks, segment index
 │   │   ├── events/     internal bus and the alarm rule engine
 │   │   ├── access/     gate breach correlation, access control providers
-│   │   ├── analytics/  dispatcher, tracks and voting, plate reader, face
-│   │   │               engine, retention and biometric policy
+│   │   ├── analytics/  dispatcher, worker thread and its protocol, tracks
+│   │   │               and voting, plate reader, face engine, retention
+│   │   │               and biometric policy
 │   │   ├── drones/     adapter contract, simulator, safety gates, mission
 │   │   │               engine and dispatch rules
 │   │   ├── media/      ffmpeg supervision, motion, recorder, playlists,
 │   │   │               exporter, PTZ
 │   │   ├── routes/     the REST surface
 │   │   └── ws/         WebSocket fan-out, filtered by permission and scope
-│   └── test/           motion detector, playlists, retention, auth
+│   └── test/           motion detector, playlists, retention, auth,
+│                       sessions, camera pipeline, OnGuard client
 └── web/
     └── src/
         ├── components/ video tile, camera tree, canvas timeline, PTZ pad
@@ -499,6 +513,10 @@ POST /api/drones/missions/:id/abort      GET  /api/drones/missions/:id
 - **Face recognition is CPU-bound and unvalidated here.** See above: seconds per
   frame without a GPU, and no accuracy figures, because measuring them honestly
   needs real faces.
+- **Sessions end, but a signed token is still a bearer token.** A password
+  change ends every session the account holds and signing out ends the one that
+  asked, both enforced on the server. There is no per-request nonce, so a token
+  stolen while it is live is usable until it is withdrawn or expires.
 - **The OnGuard client has not met a real OnGuard.** It is proven against a
   stand-in OpenAccess service, which tests the client's logic and not the field
   names of any particular version. See

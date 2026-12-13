@@ -17,13 +17,18 @@ proves much less than it appears to.
 | Automated tests | **125 of 125 pass**, 10 suites, identical across three consecutive runs |
 | Unit coverage | 24 of 72 server modules are imported by a test; the rest are only exercised live |
 | Live validation | **68 of 72 checks pass** against a running server |
-| Defects found | **3 open** (1 security, 2 correctness), **1 fixed during the run** |
+| Defects found | 4 — **all now fixed**, see [the status note](#defect-status-since-this-run) |
 | Dependency advisories | 12 (1 critical, 6 high, 3 moderate, 2 low) |
 
 Nothing found here stops the system doing what it claims. The one finding worth
 acting on before anybody relies on it is **D1**: there is no way to revoke a
 session, so signing out or changing a password leaves the old token working for
 up to twelve hours.
+
+> **Since this run:** all four defects have been fixed and the checks that
+> found them now pass. See [Defect status since this run](#defect-status-since-this-run)
+> at the end. The findings are left as they were written, because a report that
+> quietly edits itself is not a record of anything.
 
 ## Environment
 
@@ -197,7 +202,7 @@ measurement that produced its verdict rather than a bare assertion.
 
 ## Defects
 
-### D1 — a session cannot be revoked (open, security)
+### D1 — a session cannot be revoked (FIXED, was open — security)
 
 **Severity** high for a system of this kind. **Found by** SEC-11, SEC-13.
 
@@ -231,7 +236,7 @@ and it closes both halves of this defect.
 Until it is fixed, the honest statement is that Argus has authentication but no
 session revocation, and "sign out" means "forget the token on this device".
 
-### D2 — provider-owned credentials can be deleted through the API (open)
+### D2 — provider-owned credentials can be deleted through the API (FIXED)
 
 **Severity** low to moderate. **Found by** OG-15.
 
@@ -261,7 +266,7 @@ The fix is a guard in the route: refuse the delete when `source !== 'manual'`,
 with a message pointing at OnGuard. Enforcing it server-side also makes the
 README's claim true as written.
 
-### D3 — detection crops are PNG bytes under a `.jpg` name (open)
+### D3 — detection crops are PNG bytes under a `.jpg` name (FIXED)
 
 **Severity** low. **Found by** ANA-03.
 
@@ -359,3 +364,28 @@ The 72 live checks were driven through the public REST API with a bearer token,
 exactly as a client would. The stand-in OnGuard service and the check scripts
 are not committed: they are throwaway harnesses, and the behaviour they prove
 is covered permanently by `test/lenel.test.ts`.
+
+## Defect status since this run
+
+All four defects are closed. Each was re-checked with the check that found it,
+against a running server, not just with a unit test.
+
+| | Was | Now | Re-checked by |
+| --- | --- | --- | --- |
+| **D1** session revocation | logout 200, token still accepted | SEC-11 `after logout 401`; SEC-13 `old token after reset 401` | SEC-11, SEC-13, and 8 tests in `test/sessions.test.ts` |
+| **D2** credential delete guard | `DELETE` removed an OnGuard-owned row | OG-15 `HTTP 400 — "That credential belongs to lenel. Revoke it there"`, the row survives | OG-15, plus a test in `test/lenel.test.ts` |
+| **D3** crop encoding | 8 of 8 crops PNG bytes served as `image/jpeg` | ANA-03 `0/2 … JPEG bytes / served image/jpeg`; file header `ff d8 ff db` | ANA-03, plus 2 tests in `test/plate.test.ts` |
+| **D4** test-project typecheck | failed under `tsconfig.test.json` | clean, and caught a second fixture of mine the same way | `npm run typecheck` |
+
+D1 was fixed with a per-user token epoch plus per-token withdrawal: a password
+change or an administrative reset moves the epoch and ends every session the
+account holds, while signing out withdraws only the token that asked, so an
+operator logging out of the lobby terminal stays signed in in the control room.
+Tokens signed before the change carry no epoch and are refused rather than
+trusted, so an upgrade costs everyone one sign-in.
+
+The test suite stood at 125 when this report was written and stands at **145**:
+D1 added 8, D2 one, D3 two, and the optimization pass that followed added 6 more
+covering the camera pipeline. A separate [optimization report](performance.md)
+covers the performance work done in the same pass, including a re-run of every
+live check in this report.

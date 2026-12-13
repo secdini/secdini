@@ -25,6 +25,7 @@ interface UserRow {
   must_change: number;
   created_at: number;
   last_login_at: number | null;
+  token_epoch: number;
 }
 
 function parseList(raw: string): string[] {
@@ -186,9 +187,14 @@ export function updateUser(
   if (input.disabled !== undefined) { sets.push('disabled = ?'); params.push(bool(input.disabled)); }
   if (input.password) {
     const { hash, salt } = hashPassword(input.password);
-    sets.push('password_hash = ?', 'password_salt = ?', 'must_change = 0');
+    // Changing the password ends the sessions that were opened with the old
+    // one — including an administrator resetting somebody else's.
+    sets.push('password_hash = ?', 'password_salt = ?', 'must_change = 0',
+      'token_epoch = token_epoch + 1');
     params.push(hash, salt);
   }
+  // Disabling an account should not wait for its token to expire either.
+  if (input.disabled === true) sets.push('token_epoch = token_epoch + 1');
   if (sets.length > 0) run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, ...params, id);
   return getUser(id);
 }
@@ -199,6 +205,41 @@ export function deleteUser(id: string): boolean {
 
 export function markLogin(id: string): void {
   run('UPDATE users SET last_login_at = ? WHERE id = ?', Date.now(), id);
+}
+
+/* ---------------------------- session lifetime ---------------------------- */
+
+/**
+ * Ends every session the user currently holds. A JSON web token cannot be
+ * recalled once signed, so instead each one carries the epoch it was signed
+ * under and the middleware refuses anything older than the user's current one.
+ */
+export function bumpTokenEpoch(id: string): number {
+  run('UPDATE users SET token_epoch = token_epoch + 1 WHERE id = ?', id);
+  return getUserRow(id)?.token_epoch ?? 0;
+}
+
+/**
+ * Ends one session rather than all of them, which is what signing out on one
+ * workstation should do: an operator logging out of the lobby terminal has not
+ * asked to be logged out of the control room.
+ */
+export function revokeToken(jti: string, userId: string, expiresAt: number): void {
+  run(
+    'INSERT OR IGNORE INTO revoked_tokens (jti, user_id, expires_at, revoked_at) VALUES (?,?,?,?)',
+    jti, userId, expiresAt, Date.now(),
+  );
+  // The table only needs to outlive the tokens it names, so it is swept here
+  // rather than on a timer: every revocation pays for the rows that lapsed.
+  run('DELETE FROM revoked_tokens WHERE expires_at < ?', Date.now());
+}
+
+export function isTokenRevoked(jti: string): boolean {
+  return get<{ jti: string }>('SELECT jti FROM revoked_tokens WHERE jti = ?', jti) !== undefined;
+}
+
+export function purgeExpiredRevocations(): number {
+  return run('DELETE FROM revoked_tokens WHERE expires_at < ?', Date.now()).changes;
 }
 
 export function ensureBuiltinRoles(): void {

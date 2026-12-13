@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { handle, requireAuth, requirePermission } from '../auth/middleware.js';
 import {
-  assessTag, createGate, createTag, deleteGate, deleteTag, getGate, listGates, listTags,
+  assessTag, createGate, createTag, deleteGate, deleteTag, getGate, getTag, listGates, listTags,
   recentReads, recordTagRead, updateGate,
 } from '../domain/gates.js';
 import { createEvent } from '../domain/events.js';
@@ -84,6 +84,18 @@ accessRouter.post('/tags', requirePermission('access.manage'), handle(async (req
 }));
 
 accessRouter.delete('/tags/:id', requirePermission('access.manage'), handle(async (req, res) => {
+  const existing = getTag(req.params.id!);
+  if (!existing) throw notFound('No such tag.');
+  // A credential the access control system owns is withdrawn there, not here.
+  // Deleting the row would only make a live badge read as unregistered until
+  // the next sync put it back — long enough to raise a breach on a lawful
+  // entry. Hiding the button in the UI is not enough; this is the guard.
+  if (existing.source !== 'manual') {
+    throw badRequest(
+      `That credential belongs to ${existing.source}. Revoke it there — a row removed here `
+      + 'comes back on the next sync, and until it does a valid badge reads as unregistered.',
+    );
+  }
   if (!deleteTag(req.params.id!)) throw notFound('No such tag.');
   recordAudit({
     userId: req.auth!.userId, username: req.auth!.username,

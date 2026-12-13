@@ -3,7 +3,6 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { config } from '../../config.js';
 import { logger } from '../../util/log.js';
-import { readPolicy } from '../policy.js';
 import type { AnalyticsEngine, AnalyticsFrame, DetectedObject } from '../types.js';
 
 const log = logger('face');
@@ -27,6 +26,8 @@ const MIN_RELATIVE_WIDTH = 0.04;
 const MAX_FACES = 5;
 
 export interface FaceEngineOptions {
+  /** The system biometric switch. Required: nothing here may assume it. */
+  enabled: boolean;
   minConfidence?: number;
 }
 
@@ -42,7 +43,7 @@ export function modelsPresent(dir = config.modelDir): boolean {
  * has face recognition enabled with a stated purpose. Any one of them missing
  * and no face is ever embedded.
  */
-export class FaceEngine implements AnalyticsEngine {
+export class FaceEngine implements AnalyticsEngine<FaceEngineOptions, [boolean]> {
   readonly id = 'face' as const;
   readonly label = 'Face recognition';
   readonly permission = 'analytics.face' as const;
@@ -51,11 +52,22 @@ export class FaceEngine implements AnalyticsEngine {
   private tf: typeof import('@tensorflow/tfjs-core') | null = null;
   private loading: Promise<boolean> | null = null;
 
-  async ready(): Promise<{ ok: boolean; detail: string }> {
+  async ready(enabled: boolean): Promise<{ ok: boolean; detail: string; provisional?: boolean }> {
     if (!modelsPresent()) {
       return {
         ok: false,
         detail: `model files missing from ${config.modelDir} — run "npm run fetch-models"`,
+      };
+    }
+    // Loading the weights costs several hundred megabytes of resident memory
+    // and a few seconds, and the engine is forbidden to run at all until the
+    // biometric switch is on. Until then, "ready" is answered from the files
+    // being present; the weights load on the first frame that may use them.
+    if (!enabled) {
+      return {
+        ok: true,
+        provisional: true,
+        detail: `models present in ${config.modelDir}; they load once the biometric switch is turned on`,
       };
     }
     const loaded = await this.load();
@@ -88,10 +100,11 @@ export class FaceEngine implements AnalyticsEngine {
     return this.loading;
   }
 
-  async analyse(frame: AnalyticsFrame, options: FaceEngineOptions = {}): Promise<DetectedObject[]> {
+  async analyse(frame: AnalyticsFrame, options: FaceEngineOptions): Promise<DetectedObject[]> {
     // The master switch is checked here as well as by the dispatcher: this is
-    // the last point before a biometric template would come into existence.
-    if (!readPolicy().faceEnabled) return [];
+    // the last point before a biometric template would come into existence, so
+    // the caller has to state it rather than leave it to a default.
+    if (!options.enabled) return [];
     if (!await this.load() || !this.api || !this.tf) return [];
 
     const api = this.api;

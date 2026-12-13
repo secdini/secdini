@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { visibleCameraIds } from '../domain/cameras.js';
-import { getRole, getUserRow } from '../domain/users.js';
+import { getRole, getUserRow, isTokenRevoked } from '../domain/users.js';
 import { forbidden, unauthorized } from '../util/errors.js';
 import { hasPermission, type Permission } from './permissions.js';
 import { verifyToken } from './tokens.js';
@@ -46,6 +46,11 @@ export const authenticate: RequestHandler = (req, _res, next) => {
 
   const user = getUserRow(claims.sub);
   if (!user || user.disabled === 1) return next();
+
+  // Two ways a still-valid signature stops being accepted: the user's epoch
+  // moved on under it, or this particular token was signed out.
+  if (claims.epoch !== user.token_epoch) return next();
+  if (isTokenRevoked(claims.jti)) return next();
 
   const role = getRole(user.role_id);
   if (!role) return next();

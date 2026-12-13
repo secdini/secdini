@@ -12,11 +12,11 @@ import { bus } from '../events/bus.js';
 import { streamManager } from '../media/manager.js';
 import { logger } from '../util/log.js';
 import { MINUTE } from '../util/time.js';
-import { FaceEngine } from './face/engine.js';
-import { PlateEngine } from './plate/engine.js';
+import { analyticsPool } from './pool.js';
 import { readPolicy } from './policy.js';
 import { addVote, associate, tally, type Track } from './tracks.js';
-import type { AnalyticsEngine, CameraAnalytics, DetectedObject } from './types.js';
+import type { CameraAnalytics, DetectedObject } from './types.js';
+import type { WorkerPolicy, WorkerStatus } from './protocol.js';
 
 const log = logger('analytics');
 
@@ -28,8 +28,11 @@ const SAME_PASS_MS = 25_000;
 /** Reads below this agreement across a track are not reported as a plate. */
 const MIN_AGREEMENT = 0.55;
 
-const plateEngine = new PlateEngine();
-const faceEngine = new FaceEngine();
+/** The policy values recognition needs, read here and passed to the worker. */
+function workerPolicy(): WorkerPolicy {
+  const policy = readPolicy();
+  return { faceEnabled: policy.faceEnabled, plateDetector: policy.plateDetector };
+}
 
 let timer: NodeJS.Timeout | null = null;
 let purgeTimer: NodeJS.Timeout | null = null;
@@ -38,35 +41,45 @@ const tracks = new Map<string, Track[]>();
 const lastAnalysed = new Map<string, number>();
 let cursor = 0;
 
-/** Which engines are usable. Re-checked while an engine is unavailable. */
-const readiness = new Map<string, { ok: boolean; detail: string }>();
-const lastReadinessCheck = new Map<string, number>();
-const READINESS_RECHECK_MS = 60_000;
+/** The worker's last word on the engines, refreshed on a cadence. */
+let status: WorkerStatus | null = null;
+let lastStatusCheck = 0;
+const STATUS_RECHECK_MS = 60_000;
 
 /**
  * An engine that was not ready at boot may become ready later — models get
- * fetched, the biometric switch gets turned on — so an unavailable engine is
- * re-checked rather than written off until the next restart.
+ * fetched, the biometric switch gets turned on — so the worker is asked again
+ * rather than written off until the next restart. An answer it gave without
+ * loading anything is marked provisional and asked again on the same cadence.
  */
-async function isReady(engine: AnalyticsEngine): Promise<boolean> {
-  const known = readiness.get(engine.id);
-  if (known?.ok) return true;
-  const checked = lastReadinessCheck.get(engine.id) ?? 0;
-  if (Date.now() - checked < READINESS_RECHECK_MS) return false;
+async function refreshStatus(force = false): Promise<WorkerStatus | null> {
+  const stale = Date.now() - lastStatusCheck >= STATUS_RECHECK_MS;
+  const provisional = status?.face.provisional === true || status?.plate.provisional === true;
+  if (!force && status && !stale && !provisional) return status;
+  if (!force && !stale) return status;
 
-  lastReadinessCheck.set(engine.id, Date.now());
-  const state = await engine.ready();
-  readiness.set(engine.id, state);
-  if (state.ok && !known?.ok) log.info(`${engine.label} became available — ${state.detail}`);
-  return state.ok;
+  lastStatusCheck = Date.now();
+  const next = await analyticsPool.refreshStatus(workerPolicy());
+  if (next) {
+    for (const [id, before, after] of [
+      ['Licence plate reader', status?.plate, next.plate],
+      ['Face recognition', status?.face, next.face],
+    ] as const) {
+      if (after?.ok && !before?.ok) log.info(`${id} became available — ${after.detail}`);
+    }
+    status = next;
+  }
+  return status;
 }
 
 export async function startAnalytics(): Promise<void> {
-  for (const engine of [plateEngine, faceEngine] as AnalyticsEngine[]) {
-    const state = await engine.ready();
-    readiness.set(engine.id, state);
-    lastReadinessCheck.set(engine.id, Date.now());
-    log.info(`${engine.label}: ${state.ok ? 'ready' : 'unavailable'} — ${state.detail}`);
+  analyticsPool.start();
+  const first = await refreshStatus(true);
+  for (const [label, state] of [
+    ['Licence plate reader', first?.plate],
+    ['Face recognition', first?.face],
+  ] as const) {
+    log.info(`${label}: ${state?.ok ? 'ready' : 'unavailable'} — ${state?.detail ?? 'the recognition worker did not answer'}`);
   }
 
   timer = setInterval(() => { void tick(); }, TICK_MS);
@@ -84,6 +97,7 @@ export async function startAnalytics(): Promise<void> {
 }
 
 export function stopAnalytics(): void {
+  analyticsPool.stop();
   if (timer) clearInterval(timer);
   if (purgeTimer) clearInterval(purgeTimer);
   timer = null;
@@ -114,16 +128,15 @@ export function analyticsActivity(): Array<{
 
 /** Which plate detectors exist, whether each is usable, and which are in play. */
 export function plateDetectorStatus() {
-  return plateEngine.detectors();
+  return status?.detectors ?? [];
 }
 
 export function engineStatus(): Array<{ id: string; label: string; ok: boolean; detail: string }> {
-  return [plateEngine, faceEngine].map((engine) => ({
-    id: engine.id,
-    label: engine.label,
-    ok: readiness.get(engine.id)?.ok ?? false,
-    detail: readiness.get(engine.id)?.detail ?? 'not checked',
-  }));
+  const unknown = { ok: false, detail: 'the recognition worker has not answered yet' };
+  return [
+    { id: 'plate', label: 'Licence plate reader', ...(status?.plate ?? unknown) },
+    { id: 'face', label: 'Face recognition', ...(status?.face ?? unknown) },
+  ].map(({ id, label, ok, detail }) => ({ id, label, ok, detail }));
 }
 
 /**
@@ -169,22 +182,15 @@ async function analyseFrame(
   jpeg: Buffer,
   at: number,
 ): Promise<void> {
-  const policy = readPolicy();
-  const detections: DetectedObject[] = [];
+  const policy = workerPolicy();
+  await refreshStatus();
 
-  if (cameraConfig.plate?.enabled && await isReady(plateEngine)) {
-    detections.push(...await plateEngine.analyse({ cameraId, at, jpeg }, {
-      grammarId: cameraConfig.plate.grammar,
-      minConfidence: cameraConfig.plate.minConfidence,
-    }));
-  }
-
-  // Biometric processing needs both the system switch and the camera to be on.
-  if (cameraConfig.face?.enabled && policy.faceEnabled && await isReady(faceEngine)) {
-    detections.push(...await faceEngine.analyse({ cameraId, at, jpeg }, {
-      minConfidence: cameraConfig.face.minConfidence,
-    }));
-  }
+  // Recognition happens in the worker thread. Biometric processing still needs
+  // both the system switch and the camera to be on; the worker is told which,
+  // and checks again itself before any template comes into existence.
+  const detections: DetectedObject[] = await analyticsPool.analyse(
+    cameraId, at, jpeg, cameraConfig, policy,
+  );
 
   if (detections.length === 0) return;
 

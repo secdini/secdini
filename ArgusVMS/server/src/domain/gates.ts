@@ -162,6 +162,11 @@ export function deleteTag(id: string): boolean {
   return run('DELETE FROM access_tags WHERE id = ?', id).changes > 0;
 }
 
+export function getTag(id: string): AccessTag | undefined {
+  const row = get<TagRow>('SELECT * FROM access_tags WHERE id = ?', id);
+  return row ? mapTag(row) : undefined;
+}
+
 export function getTagByTagId(tagId: string): AccessTag | undefined {
   const row = get<TagRow>('SELECT * FROM access_tags WHERE tag_id = ?', tagId);
   return row ? mapTag(row) : undefined;

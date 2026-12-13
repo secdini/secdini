@@ -31,14 +31,29 @@ export interface DetectedObject {
   thumbnail?: Buffer;
 }
 
-export interface AnalyticsEngine {
+export interface EngineReadiness {
+  ok: boolean;
+  detail: string;
+  /**
+   * Marks an answer given without loading anything — true as far as it goes,
+   * but worth asking again, because what it depends on can change under it.
+   */
+  provisional?: boolean;
+}
+
+/**
+ * An engine is told what it needs rather than reading it: the engines run in a
+ * worker thread, where reaching for the catalogue would open a second handle
+ * onto the same database file.
+ */
+export interface AnalyticsEngine<Options = unknown, ReadyArgs extends unknown[] = []> {
   id: 'plate' | 'face';
   label: string;
   /** Holding this permission is required to see anything the engine produces. */
   permission: Permission;
   /** Whether the engine is usable right now (models present, switch on). */
-  ready(): Promise<{ ok: boolean; detail: string }>;
-  analyse(frame: AnalyticsFrame): Promise<DetectedObject[]>;
+  ready(...args: ReadyArgs): Promise<EngineReadiness>;
+  analyse(frame: AnalyticsFrame, options: Options): Promise<DetectedObject[]>;
 }
 
 /** Per-camera engine configuration, stored as JSON on the camera row. */

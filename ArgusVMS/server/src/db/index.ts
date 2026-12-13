@@ -41,6 +41,14 @@ function migrate(): void {
     log.info('migrated: access_tags provider columns');
   }
 
+  // A token names the epoch it was signed under, so a password change can
+  // invalidate every session issued before it.
+  const userColumns = columns('users');
+  if (userColumns.size > 0 && !userColumns.has('token_epoch')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_epoch INTEGER NOT NULL DEFAULT 0');
+    log.info('migrated: users.token_epoch');
+  }
+
   // Cameras carry a position so a sighting can retask an aircraft to it.
   if (!cameraColumns.has('latitude')) {
     db.exec('ALTER TABLE cameras ADD COLUMN latitude REAL NOT NULL DEFAULT 0');

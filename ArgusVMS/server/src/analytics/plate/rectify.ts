@@ -152,3 +152,20 @@ export async function cropUpright(jpeg: Buffer, rect: Rect): Promise<Buffer | nu
     return null;
   }
 }
+
+/**
+ * The crop handed to OCR is PNG, because the reader should see the pixels the
+ * warp produced rather than an encoder's approximation of them. The crop that
+ * gets stored is a different job: it is evidence a person looks at, it is
+ * named `.jpg` and it is served as `image/jpeg`, so it is encoded to match.
+ * Writing PNG bytes under that name works in a browser, which sniffs content,
+ * and fails anywhere that believes the header.
+ */
+export async function encodeCropForStorage(crop: Buffer): Promise<Buffer | undefined> {
+  try {
+    return await sharp(crop).jpeg({ quality: 88 }).toBuffer();
+  } catch {
+    // Better no crop than one whose bytes contradict how it is served.
+    return undefined;
+  }
+}

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import { hashPassword, passwordProblem, verifyPassword } from '../src/auth/password.js';
 import { hasPermission } from '../src/auth/permissions.js';
+import jwt from 'jsonwebtoken';
 import { issueToken, verifyToken } from '../src/auth/tokens.js';
+import { config } from '../src/config.js';
 
 describe('passwords', () => {
   test('a hash verifies only against its own password', () => {
@@ -38,19 +40,41 @@ describe('permissions', () => {
 });
 
 describe('tokens', () => {
+  const claims = { sub: 'usr_1', username: 'kim', roleId: 'role_1', epoch: 0 };
+
   test('a token round-trips its claims', () => {
-    const { token, expiresAt } = issueToken({ sub: 'usr_1', username: 'kim', roleId: 'role_1' });
+    const { token, expiresAt, jti } = issueToken(claims);
     assert.ok(expiresAt > Date.now());
-    assert.deepEqual(verifyToken(token), { sub: 'usr_1', username: 'kim', roleId: 'role_1' });
+    assert.deepEqual(verifyToken(token), { ...claims, jti });
   });
 
   test('a tampered token is rejected', () => {
-    const { token } = issueToken({ sub: 'usr_1', username: 'kim', roleId: 'role_1' });
+    const { token } = issueToken(claims);
     const [header, payload, signature] = token.split('.');
     const forged = Buffer.from(JSON.stringify({ sub: 'usr_2', username: 'root', roleId: 'role_admin' }))
       .toString('base64url');
     assert.equal(verifyToken(`${header}.${forged}.${signature}`), null);
     assert.equal(verifyToken(`${header}.${payload}.deadbeef`), null);
     assert.equal(verifyToken('not-a-token'), null);
+  });
+
+  test('every token is individually identified, so one can be withdrawn alone', () => {
+    const first = issueToken(claims);
+    const second = issueToken(claims);
+    assert.notEqual(first.jti, second.jti);
+    assert.equal(verifyToken(first.token)!.jti, first.jti);
+  });
+
+  test('a token signed before revocation support is refused rather than trusted', () => {
+    // Tokens from an earlier release carry no epoch and no jti. Accepting one
+    // would be accepting a session the system cannot withdraw.
+    const legacy = jwt.sign({ sub: 'usr_1', username: 'kim', roleId: 'role_1' },
+      config.jwtSecret, { expiresIn: 3600 });
+    assert.equal(verifyToken(legacy), null);
+  });
+
+  test('the epoch a token was signed under travels with it', () => {
+    const { token } = issueToken({ ...claims, epoch: 7 });
+    assert.equal(verifyToken(token)!.epoch, 7);
   });
 });

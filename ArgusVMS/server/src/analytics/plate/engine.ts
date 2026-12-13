@@ -1,12 +1,11 @@
 import { logger } from '../../util/log.js';
-import { readPolicy } from '../policy.js';
 import type { AnalyticsEngine, AnalyticsFrame, DetectedObject } from '../types.js';
 import type { PlateDetector } from './detector.js';
 import { GradientPlateDetector } from './gradient.js';
 import { applyGrammar, bestGrammarFit, grammarById } from './grammar.js';
 import { NeuralPlateDetector } from './neural.js';
 import { ocrAvailable, readPlate } from './ocr.js';
-import { cropUpright, rectifyQuad } from './rectify.js';
+import { cropUpright, encodeCropForStorage, rectifyQuad } from './rectify.js';
 
 const log = logger('plate');
 
@@ -18,10 +17,8 @@ export type DetectorChoice = 'auto' | 'neural' | 'gradient';
 export interface PlateEngineOptions {
   grammarId?: string;
   minConfidence?: number;
-}
-
-export function readDetectorChoice(): DetectorChoice {
-  return readPolicy().plateDetector;
+  /** Which localiser to try, from the system policy. */
+  detector?: DetectorChoice;
 }
 
 /**
@@ -29,7 +26,7 @@ export function readDetectorChoice(): DetectorChoice {
  * plate grammar. One frame produces a candidate reading, not an answer — the
  * dispatcher votes across the frames of a track before anything is claimed.
  */
-export class PlateEngine implements AnalyticsEngine {
+export class PlateEngine implements AnalyticsEngine<PlateEngineOptions> {
   readonly id = 'plate' as const;
   readonly label = 'Licence plate reader';
   readonly permission = 'analytics.view' as const;
@@ -73,7 +70,7 @@ export class PlateEngine implements AnalyticsEngine {
    * is the only claim the evidence here supports.
    */
   private async detectorOrder(): Promise<PlateDetector[]> {
-    const choice = readDetectorChoice();
+    const choice = this.options.detector ?? 'auto';
     if (choice === 'gradient') return [this.gradient];
 
     if (this.neuralReady === null || this.lastChoice !== choice) {
@@ -150,7 +147,7 @@ export class PlateEngine implements AnalyticsEngine {
           grammarFit: Number(grammar.result.fit.toFixed(3)),
           corrections: grammar.result.corrections,
         },
-        thumbnail: crop,
+        thumbnail: await encodeCropForStorage(crop),
       });
     }
 

@@ -3,9 +3,12 @@ import { z } from 'zod';
 import { handle, requireAuth } from '../auth/middleware.js';
 import { hashPassword, passwordProblem, verifyPassword } from '../auth/password.js';
 import { PERMISSIONS, PERMISSION_LABELS } from '../auth/permissions.js';
-import { issueToken } from '../auth/tokens.js';
+import { config } from '../config.js';
+import { issueToken, verifyToken } from '../auth/tokens.js';
 import { run } from '../db/index.js';
-import { getRole, getUserRowByUsername, markLogin, recordAudit } from '../domain/users.js';
+import {
+  bumpTokenEpoch, getRole, getUserRowByUsername, markLogin, recordAudit, revokeToken,
+} from '../domain/users.js';
 import { badRequest, unauthorized } from '../util/errors.js';
 
 export const authRouter = Router();
@@ -54,7 +57,9 @@ authRouter.post('/login', handle(async (req, res) => {
   const role = getRole(user.role_id);
   if (!role) throw unauthorized('Your account has no role assigned.');
 
-  const { token, expiresAt } = issueToken({ sub: user.id, username: user.username, roleId: role.id });
+  const { token, expiresAt } = issueToken({
+    sub: user.id, username: user.username, roleId: role.id, epoch: user.token_epoch,
+  });
   markLogin(user.id);
   recordAudit({ userId: user.id, username: user.username, action: 'auth.login', ip });
 
@@ -80,7 +85,25 @@ authRouter.post('/login', handle(async (req, res) => {
 }));
 
 authRouter.post('/logout', requireAuth, handle(async (req, res) => {
+  // Clearing the cookie only forgets the token on this device; the token
+  // itself has to be withdrawn, or it keeps working until it expires.
+  const claims = verifyToken(req.auth!.token);
+  if (claims) {
+    const expiresAt = Date.now() + config.tokenTtlSeconds * 1000;
+    revokeToken(claims.jti, claims.sub, expiresAt);
+  }
   recordAudit({ userId: req.auth!.userId, username: req.auth!.username, action: 'auth.logout', ip: req.ip ?? '' });
+  res.clearCookie('argus_token');
+  res.json({ ok: true });
+}));
+
+/** Ends every session this account holds, not just the one asking. */
+authRouter.post('/me/logout-everywhere', requireAuth, handle(async (req, res) => {
+  const epoch = bumpTokenEpoch(req.auth!.userId);
+  recordAudit({
+    userId: req.auth!.userId, username: req.auth!.username,
+    action: 'auth.logout.all', detail: `epoch ${epoch}`, ip: req.ip ?? '',
+  });
   res.clearCookie('argus_token');
   res.json({ ok: true });
 }));
@@ -118,9 +141,16 @@ authRouter.post('/me/password', requireAuth, handle(async (req, res) => {
   if (problem) throw badRequest(problem);
 
   const { hash, salt } = hashPassword(parsed.data.newPassword);
-  run('UPDATE users SET password_hash = ?, password_salt = ?, must_change = 0 WHERE id = ?', hash, salt, user.id);
+  // The epoch moves with the password, so sessions opened with the old one
+  // stop being accepted — including this one. The client signs in again.
+  run(
+    `UPDATE users SET password_hash = ?, password_salt = ?, must_change = 0,
+      token_epoch = token_epoch + 1 WHERE id = ?`,
+    hash, salt, user.id,
+  );
   recordAudit({ userId: user.id, username: user.username, action: 'auth.password.changed', ip: req.ip ?? '' });
-  res.json({ ok: true });
+  res.clearCookie('argus_token');
+  res.json({ ok: true, reauthenticate: true });
 }));
 
 authRouter.get('/permissions', requireAuth, handle(async (_req, res) => {

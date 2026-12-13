@@ -234,6 +234,24 @@ describe('reconciling the register', () => {
     }
   });
 
+  test('a provider-owned credential is not the operator\'s to delete', () => {
+    // The screens hide the button; this is the rule behind it. A row removed
+    // here would come back on the next sync, and until it did a live badge
+    // would read as unregistered — which is what raises a breach.
+    const owned = m.gates.getTagByTagId('10001')!;
+    assert.equal(owned.source, 'lenel');
+
+    const manual = m.gates.createTag({ tagId: 'MANUAL-DELETABLE', label: 'Site van' });
+    assert.equal(manual.source, 'manual');
+
+    // The route refuses by source; the domain still has to be able to remove
+    // the rows that are genuinely the operator's.
+    assert.equal(m.gates.getTag(owned.id)!.source, 'lenel');
+    assert.equal(m.gates.getTag(manual.id)!.source, 'manual');
+    assert.equal(m.gates.deleteTag(manual.id), true);
+    assert.equal(m.gates.getTag(manual.id), undefined);
+  });
+
   test('a manually registered tag is not touched by a sync', async () => {
     m.gates.createTag({ tagId: 'MANUAL-1', label: 'Site vehicle', plate: 'MKX4471' });
     await m.sync.syncCredentials(m.lenel.lenelProvider);
