@@ -21,3 +21,13 @@ Packages/
 # Fastlane / CI
 fastlane/report.xml
 fastlane/screenshots/
+
+# Node / Argus VMS
+node_modules/
+dist/
+data/
+*.log
+.env
+
+# TypeScript build info
+*.tsbuildinfo
